@@ -1,0 +1,112 @@
+import { promisify } from 'node:util'
+import { brotliCompress, constants } from 'node:zlib'
+import type { AttachmentStore } from '@deepseek-ai/dsh-attachment'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import { attributionHeaders, LlmAdapter, LlmError, type GenerateOptions, type LlmResolvedModelInfo, type ReasoningEffortId, type StreamChunk } from '@deepseek-ai/dsh-llm'
+import { DISPLAY_NAME, modelFamily, splitRoute, type ModelMeta, type Wire } from '../protocol.ts'
+import type { Fetch } from './gateway.ts'
+import { modelCaps } from './model-caps.ts'
+import { groupHeaders, type PricingRoute } from './pricing.ts'
+import { prepare, serialize } from './wire-request.ts'
+import { parseStream } from './wire-stream.ts'
+
+const compress = promisify(brotliCompress)
+export const GUGA_FILE_GUIDANCE = 'Tokens prefixed with @ are paths the user explicitly referenced. Relative paths resolve from the workspace root; absolute paths identify files or directories on the host. A trailing slash marks a directory: list it when its contents matter. Anything else is a file: use the read tool when its contents are needed, and do not claim to have inspected it before reading. @"..." quotes a path containing spaces.'
+const guidanceZh = '以 @ 开头的词元表示用户明确引用的路径。相对路径以工作区根目录为准，绝对路径指向宿主的文件或目录。末尾有斜杠的是目录，需要其内容时先列出目录。其余均为文件，需要时使用 read 工具读取，读取前不要声称已查看。含空格的路径用 @"..." 引用。'
+const insideJson = (text: string) => JSON.stringify(text).slice(1, -1)
+export function applyGeminiGuard(json: string, model: string, enabled: boolean) {
+  return enabled && /^gemini-4(?:\b|_)/.test(modelFamily(model))
+    ? json.replaceAll(insideJson(GUGA_FILE_GUIDANCE), insideJson(guidanceZh)) : json
+}
+
+export async function postRelay(fetcher: Fetch, url: string, headers: Record<string, string>, json: string, signal?: AbortSignal) {
+  const send = (body: BodyInit, encoding?: string) => fetcher(url, {
+    method: 'POST', headers: encoding ? { ...headers, 'content-encoding': encoding } : headers,
+    body, signal, redirect: 'error',
+  })
+  if (Buffer.byteLength(json, 'utf8') >= 16 * 1024) {
+    const packed = await compress(Buffer.from(json), { params: { [constants.BROTLI_PARAM_QUALITY]: 4 } }).catch(() => undefined)
+    if (packed && packed.length < Buffer.byteLength(json, 'utf8')) {
+      const response = await send(new Uint8Array(packed), 'br')
+      if (![400, 415].includes(response.status)) return response
+      await response.body?.cancel().catch(() => {})
+    }
+  }
+  return send(json)
+}
+
+export function wirePath(wire: Wire, model: string) {
+  if (wire === 'gemini') return '/v1beta/models/' + encodeURIComponent(model.replace(/^models\//, '')) + ':streamGenerateContent?alt=sse'
+  return { chat: '/v1/chat/completions', responses: '/v1/responses', anthropic: '/v1/messages' }[wire]
+}
+
+interface Dependencies {
+  key(): Promise<string | undefined>
+  routes(key?: string): Promise<PricingRoute[]>
+  endpoint(): string
+  disabled(): readonly string[]
+  meta(model: string): { config?: ModelMeta; ui?: ModelMeta }
+  antiDegrade(): boolean
+  attachments(): Pick<AttachmentStore, 'readImageRequest' | 'readImage'> | undefined
+  fetcher: Fetch
+}
+
+export class GugaAdapter extends LlmAdapter {
+  constructor(private readonly deps: Dependencies) { super() }
+
+  override providerInfo(provider: string) { return { id: provider, name: DISPLAY_NAME } }
+
+  private modelInfo(provider: string, id: string, route?: PricingRoute): LlmResolvedModelInfo {
+    const { model, group } = splitRoute(id)
+    const overrides = this.deps.meta(model)
+    const { contextWindow, input, reasoning, maxTokens } = modelCaps(model, route?.tags ?? [], route?.meta, overrides.config, overrides.ui)
+    const efforts = reasoning?.map(id => ({ id: brandString<ReasoningEffortId>(id), name: id })) ?? []
+    const defaultEffort = efforts.find(effort => effort.id === 'medium') ?? efforts[0]
+    return {
+      provider, id, name: group ? `${model} │ ${group}` : model,
+      description: route?.description, inputModalities: input,
+      context: { contextWindow: contextWindow ?? 200_000 }, defaultMaxTokens: maxTokens,
+      reasoning: defaultEffort ? { efforts, defaultEffort: defaultEffort.id } : undefined,
+    }
+  }
+
+  override async listModels(provider: string) {
+    const disabled = new Set(this.deps.disabled())
+    return (await this.deps.routes(await this.deps.key())).filter(route => !disabled.has(route.model))
+      .map(route => this.modelInfo(provider, route.id, route))
+  }
+
+  override async resolveModel(provider: string, model: string) {
+    const route = (await this.deps.routes(await this.deps.key())).find(route => route.id === model)
+    return this.modelInfo(provider, model, route)
+  }
+
+  override async *stream(options: GenerateOptions): AsyncGenerator<StreamChunk> {
+    const key = await this.deps.key()
+    if (!key) throw new LlmError('请先连接咕嘎账户', 'MISSING_CREDENTIAL')
+    const { group } = splitRoute(options.model)
+    const routes = await this.deps.routes(key)
+    const route = routes.find(route => route.id === options.model)
+    if (!route || (group && !route.groupRef)) {
+      throw new LlmError('该模型或分组已不可用，请重新选择。', 'UNKNOWN_MODEL')
+    }
+    const wire = route.wire
+    const reference = route.groupRef
+    const native = await prepare(options, wire, this.deps.attachments())
+    const json = applyGeminiGuard(JSON.stringify(serialize(wire, native)), native.model, this.deps.antiDegrade())
+    const headers = {
+      ...attributionHeaders(), ...groupHeaders(reference),
+      authorization: 'Bearer ' + key, 'content-type': 'application/json', accept: 'text/event-stream',
+      ...(wire === 'anthropic' && { 'x-api-key': key, 'anthropic-version': '2023-06-01' }),
+      ...(wire === 'gemini' && { 'x-goog-api-key': key }),
+      ...(native.affinity && { 'X-Session-Id': native.affinity }),
+    }
+    try {
+      const response = await postRelay(this.deps.fetcher, this.deps.endpoint() + wirePath(wire, native.model), headers, json, options.signal)
+      yield* parseStream(response, wire, native.model, options.signal)
+    } catch (error) {
+      if (error instanceof LlmError || options.signal?.aborted) throw error
+      throw new LlmError('咕嘎推理连接中断', 'TRANSPORT')
+    }
+  }
+}

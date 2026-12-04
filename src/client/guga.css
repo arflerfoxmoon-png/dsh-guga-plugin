@@ -1,0 +1,112 @@
+.guga {
+  --guga-bg: #f4f4f2;
+  --guga-panel: #fff;
+  --guga-elevated: #f4f4f2;
+  --guga-ink: #161616;
+  --guga-ink-invert: #fff;
+  --guga-secondary: #555c5a;
+  --guga-muted: #78807e;
+  --guga-line: rgba(22,22,22,.14);
+  --guga-accent: #fffa00;
+  --guga-active: #00e593;
+  --guga-num: Bahnschrift, "DIN Alternate", "JetBrains Mono", Inter, sans-serif;
+  container-type: inline-size;
+  color: var(--guga-ink);
+  color-scheme: light;
+  background: var(--guga-bg);
+  font: 14px/1.5 Inter, "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
+}
+.guga[data-guga-theme="dark"] {
+  --guga-bg: #151717;
+  --guga-panel: #191919;
+  --guga-elevated: #202323;
+  --guga-ink: #f2f4f3;
+  --guga-ink-invert: #070808;
+  --guga-secondary: #b8bfbc;
+  --guga-muted: #919996;
+  --guga-line: rgba(242,244,243,.12);
+  --guga-accent: #00ffa2;
+  --guga-active: #00ffa2;
+  color-scheme: dark;
+}
+.guga *, .guga *::before, .guga *::after { box-sizing: border-box; border-radius: 0; }
+.guga h1, .guga h2, .guga h3, .guga p, .guga dl, .guga dd { margin: 0; }
+.guga h1, .guga h2, .guga h3 { font-weight: 800; line-height: 1.2; }
+.guga h1 { font-size: clamp(1.7rem, 5cqw, 2.6rem); letter-spacing: -.04em; }
+.guga h2 { font-size: 1.35rem; }
+.guga h3 { font-size: 1rem; }
+.guga small { color: var(--guga-secondary); }
+.guga :is(button, input, select, textarea) { font: inherit; color: inherit; }
+.guga :is(button, input, select, textarea) {
+  min-height: 34px;
+  border: 1px solid var(--guga-line);
+  background: var(--guga-panel);
+  padding: 5px 10px;
+}
+.guga :is(input, select, textarea) { min-width: 0; max-width: 100%; }
+.guga :is(button, .guga-cut) {
+  padding-right: calc(.75rem + 5px);
+  clip-path: polygon(0 0,100% 0,100% calc(100% - 8px),calc(100% - 8px) 100%,0 100%);
+  cursor: pointer;
+  transition: background 100ms linear;
+}
+.guga button:not(:disabled):hover { background: var(--guga-elevated); }
+.guga :is(button, input, select, summary, textarea):focus-visible { outline: 2px solid var(--guga-ink); outline-offset: -3px; }
+.guga :is(button, input):disabled { opacity: .55; cursor: default; }
+.guga button:is([aria-pressed="true"], .guga-primary):not(:disabled) { background: var(--guga-accent); color: #070808; }
+.guga button.guga-danger { color: #d84828; }
+.guga-num { font-family: var(--guga-num); font-variant-numeric: tabular-nums; }
+.guga-console { padding: clamp(12px, 3vw, 30px); }
+.guga-docline, .guga-heading, .guga-identity, .guga-pass, .guga-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.guga-docline { gap: 16px; padding: 4px 0 18px; border-bottom: 1px solid var(--guga-line); }
+.guga-brand { display: flex; align-items: center; gap: 13px; }
+.guga-eyebrow {
+  color: var(--guga-secondary);
+  font: 650 .69rem/1.25 var(--guga-num);
+  letter-spacing: .16em;
+  text-transform: uppercase;
+  margin-bottom: 5px;
+}
+.guga-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.guga-panel { background: var(--guga-panel); border: 1px solid var(--guga-line); min-width: 0; }
+.guga-account { position: relative; margin-top: 16px; padding: clamp(14px, 2vw, 22px); }
+.guga-account::before, .guga-account::after { position: absolute; content: ""; width: 13px; height: 13px; pointer-events: none; }
+.guga-account::before { top: 3px; left: 3px; border-top: 1px solid; border-left: 1px solid; }
+.guga-account::after { bottom: 3px; right: 3px; border-bottom: 1px solid; border-right: 1px solid; }
+.guga-dot { display: inline-block; width: 7px; height: 7px; margin-right: 7px; background: var(--guga-muted); }
+.guga-dot[data-active="true"] { background: var(--guga-active); border: 1px solid rgba(22,22,22,.4); }
+.guga dl.guga-metrics { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); border-block: 1px solid var(--guga-line); margin: 14px 0; }
+.guga dl.guga-metrics-large { grid-template-columns: 1.4fr 1fr .75fr; }
+.guga-metrics > div { min-width: 0; padding: 10px 13px; border-inline-end: 1px solid var(--guga-line); }
+.guga-metrics > div:last-child { border-inline-end: 0; }
+.guga-metrics dt { font-size: .8rem; color: var(--guga-secondary); }
+.guga-metrics dd { font-size: clamp(1.05rem, 3cqw, 1.6rem); font-weight: 700; overflow-wrap: anywhere; }
+.guga-metrics-large dd { font-size: clamp(1.17rem, 4.7cqw, 2.9rem); line-height: 1.25; }
+.guga-pass { border-top: 1px solid var(--guga-line); padding: 8px 0; }
+.guga-pass small { margin-inline-start: 10px; }
+.guga-pass progress { display: block; width: min(24cqw, 140px); height: 5px; margin-top: 4px; border: 0; appearance: none; background: var(--guga-line); }
+.guga-pass progress::-webkit-progress-bar { background: var(--guga-line); }
+.guga-pass progress::-webkit-progress-value { background: var(--guga-ink); }
+.guga-pass progress::-moz-progress-bar { background: var(--guga-ink); }
+.guga-notice { margin-top: 10px; border: 1px solid var(--guga-line); border-left-color: var(--guga-ink); padding: 6px 10px; overflow-wrap: anywhere; }
+.guga-notice::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 8px; background: var(--guga-accent); border: 1px solid var(--guga-ink); }
+.guga-notice summary { display: inline; cursor: pointer; }
+.guga-notice:not([open]) summary { display: inline-block; max-width: calc(100% - 24px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
+@container (max-width: 520px) {
+  .guga-metrics > div { padding: 8px 6px; }
+  .guga-docline { gap: 12px; padding-bottom: 12px; }
+  .guga-pass small { display: block; margin: 0; }
+}
+@media (prefers-reduced-motion: reduce) { .guga * { transition: none !important; animation: none !important; } }
+.guga { position: relative; isolation: isolate; border-top: 3px solid transparent; border-image: linear-gradient(90deg,#ff00f0 16%,#fffa00 16% 64%,#00ffa2 64%) 1; }
+.guga::before { position: absolute; inset: 0; z-index: -1; pointer-events: none; content: ""; background: currentColor; opacity: .075; mask: var(--guga-terrain) center / cover no-repeat; }
+.guga-brand img { display: block; width: min(170px, 100%); height: auto; }
+.guga-connection { display: grid; gap: 10px; padding-top: 14px; border-top: 1px solid var(--guga-line); }
+.guga-user-code { font-size: 1.5rem; width: fit-content; padding: 4px 10px; background: var(--guga-elevated); letter-spacing: .08em; }
+.guga-connection a { width: fit-content; color: inherit; overflow-wrap: anywhere; }

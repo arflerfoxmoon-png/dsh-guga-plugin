@@ -1,0 +1,91 @@
+import { createHash } from 'node:crypto'
+import type { Context } from '@deepseek-ai/cordis'
+import { credentialKey } from '@deepseek-ai/dsh-credentials'
+import type {} from '@deepseek-ai/dsh-host-webserver'
+import type {} from '@deepseek-ai/dsh-attachment'
+import type { AdapterRegistrationHandle } from '@deepseek-ai/dsh-llm'
+import z from '@deepseek-ai/schemastery'
+import { BASE_URL, DIRECT_ENDPOINT, PROVIDER, type Status } from './protocol.ts'
+import { Account, openInSystemBrowser, readWallet } from './host/account.ts'
+import { GugaAdapter } from './host/adapter.ts'
+import { endpoint, GatewayError, object, str } from './host/gateway.ts'
+import { Catalog } from './host/pricing.ts'
+import { walletOf } from './host/telemetry.ts'
+import { registerRoutes } from './host/routes.ts'
+
+export const name = 'guga'
+export const inject = ['llm', 'credentials']
+
+export const Config = z.object({ baseURL: z.string().default(BASE_URL) })
+export interface Options { baseURL: string }
+
+export function apply(ctx: Context, config: Options): void {
+  const baseURL = endpoint(config.baseURL)
+  const siteId = createHash('sha256').update(baseURL).digest('hex').slice(0, 24)
+  const credential = credentialKey('dsh-guga-plugin', 'site-' + siteId)
+  const catalog = new Catalog(baseURL, fetch)
+  let registration: AdapterRegistrationHandle | undefined
+  let disposed = false
+
+  const account = new Account({
+    baseURL, fetcher: fetch,
+    async readKey() {
+      const current = await ctx.credentials.readRecord(credential)
+      return current?.kind === 'grant' ? str(object(current.payload).token) || undefined : undefined
+    },
+    async saveKey(token) {
+      await ctx.credentials.modifyRecord(credential, async () => ({ kind: 'grant', payload: { token } }))
+    },
+    deleteKey: () => ctx.credentials.deleteRecord(credential),
+    onChange: sync,
+    open: openInSystemBrowser,
+  })
+  const adapter = new GugaAdapter({
+    key: () => account.key(), routes: key => catalog.routes(key), endpoint: () => baseURL,
+    disabled: () => [], meta: () => ({}), antiDegrade: () => false,
+    attachments: () => ctx.get('attachments'), fetcher: fetch,
+  })
+
+  function sync(connected: boolean) {
+    if (disposed) return
+    catalog.clear()
+    if (connected) {
+      if (registration) registration.replace([PROVIDER])
+      else registration = ctx.llm.registerAdapter([PROVIDER], adapter)
+    } else {
+      registration?.()
+      registration = undefined
+    }
+  }
+
+  async function status(): Promise<Status> {
+    const key = await account.key()
+    const result: Status = {
+      baseURL, directEndpoint: DIRECT_ENDPOINT, directLink: false,
+      customEndpoint: { enabled: false, url: '' }, antiDegrade: false,
+      connected: !!key, device: account.pending, authError: account.authError,
+    }
+    if (!key) return result
+    try {
+      const [wallet, currency] = await Promise.all([readWallet(fetch, baseURL, key), catalog.currency()])
+      result.wallet = walletOf(wallet, currency)
+    } catch (error) {
+      result.accountError = error instanceof GatewayError && error.status === 401
+        ? '咕嘎令牌已失效，请断开后重新连接。' : '暂时无法读取咕嘎账户。'
+      result.wallet = account.username ? { username: account.username, packages: [], subscriptions: [] } : undefined
+    }
+    return result
+  }
+
+  void account.key().then(key => {
+    // A slow startup read must not overwrite a more recent connection change.
+    if (registration === undefined && key) return account.key().then(current => { if (current === key) sync(true) })
+  }).catch(() => { if (!disposed) ctx.logger?.warn('Could not read the Guga credential') })
+
+  ctx.inject(['webServer', 'connection'], scope => registerRoutes(scope, account, status))
+  ctx.effect(() => () => {
+    disposed = true
+    account.cancel()
+    registration?.()
+  })
+}

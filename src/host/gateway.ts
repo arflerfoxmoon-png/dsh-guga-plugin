@@ -1,0 +1,85 @@
+export type Fetch = typeof fetch
+
+export function object(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
+}
+export const array = (value: unknown): unknown[] => Array.isArray(value) ? value : []
+export const str = (value: unknown): string => typeof value === 'string' ? value : ''
+export function numeric(value: unknown): number | undefined {
+  if (typeof value !== 'number' && (typeof value !== 'string' || !value.trim())) return
+  const number = Number(value)
+  return Number.isFinite(number) ? number : undefined
+}
+export const strings = (value: unknown) => (typeof value === 'string' ? value.split(/[,，]/) : array(value)).map(str).map(x => x.trim()).filter(Boolean)
+
+export class GatewayError extends Error {
+  constructor(readonly status: number, message = `咕嘎接口请求失败（HTTP ${status}）`) { super(message) }
+}
+
+export function isWebURL(url: URL) {
+  return url.protocol === 'https:' || (url.protocol === 'http:' &&
+    ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))
+}
+
+export function endpoint(input: string) {
+  try {
+    const url = new URL(input.trim())
+    if (isWebURL(url) && !url.username && !url.password && !url.search && !url.hash && url.pathname === '/') {
+      return url.href.replace(/\/+$/, '')
+    }
+  } catch { /* Report the same validation error for malformed and unsupported URLs. */ }
+  throw new GatewayError(400, '请输入有效的 HTTPS 地址')
+}
+
+export async function requestJSON(
+  fetcher: Fetch, baseURL: string, path: string,
+  options: { key?: string; body?: unknown; signal?: AbortSignal; allowError?: boolean } = {},
+) {
+  const headers = new Headers({ accept: 'application/json' })
+  if (options.key) headers.set('authorization', 'Bearer ' + options.key)
+  if (options.body !== undefined) headers.set('content-type', 'application/json')
+  const timeout = AbortSignal.timeout(15_000)
+  let response: Response
+  try {
+    response = await fetcher(baseURL + path, {
+      headers, redirect: 'error', method: options.body === undefined ? 'GET' : 'POST',
+      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      signal: options.signal ? AbortSignal.any([timeout, options.signal]) : timeout,
+    })
+  } catch {
+    throw new GatewayError(502, '无法连接咕嘎接口')
+  }
+  if (!response.ok && !options.allowError) {
+    await response.body?.cancel().catch(() => {})
+    throw new GatewayError(response.status)
+  }
+  const parsed: unknown = await response.json().catch(() => null)
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new GatewayError(response.ok ? 502 : response.status, '咕嘎接口返回了无法读取的数据')
+  }
+  const json = object(parsed)
+  if (!options.allowError && json.success === false) throw new GatewayError(422, '咕嘎接口拒绝了此请求')
+  if (!response.ok && options.allowError && !json.error && !json.code && !json.message) throw new GatewayError(response.status)
+  return json
+}
+
+export function payload(json: Record<string, unknown>) {
+  return json.data && typeof json.data === 'object' && !Array.isArray(json.data) ? object(json.data) : json
+}
+
+export function ttl<K, V>(lifetime: number, read: (key: K) => Promise<V>) {
+  let entry: { key: K; expires: number; value: Promise<V> } | undefined
+  return {
+    get(key: K) {
+      if (entry?.key === key && entry && entry.expires > Date.now()) return entry.value
+      const current = { key, expires: Infinity, value: read(key) }
+      entry = current
+      void current.value.then(
+        () => { current.expires = Date.now() + lifetime },
+        () => { if (entry === current) entry = undefined },
+      )
+      return current.value
+    },
+    clear() { entry = undefined },
+  }
+}

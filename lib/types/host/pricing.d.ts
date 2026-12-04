@@ -1,0 +1,29 @@
+import { type ModelRoute } from '../protocol.ts';
+import { type Fetch } from './gateway.ts';
+export interface Currency {
+    quotaPerUnit: number;
+    exchangeRate: number;
+    displayType: string;
+}
+export interface Site {
+    currency: Currency;
+    announcement?: string;
+}
+export interface PricingRoute extends ModelRoute {
+    groupRef?: string;
+}
+export declare const defaultCurrency: Currency;
+export declare const yuan: (quota: number, currency: Currency) => number;
+export declare function parseSite(body: unknown): Site;
+export declare function groupRef(value: unknown): string | undefined;
+export declare const groupHeaders: (ref?: string) => Record<string, string>;
+export declare function parsePricing(body: unknown, currency: Currency): PricingRoute[];
+export declare class Catalog {
+    private readonly siteCache;
+    private readonly pricingCache;
+    constructor(baseURL: string, fetcher: Fetch, lifetime?: number);
+    site(): Promise<Site>;
+    currency(): Promise<Currency>;
+    routes(key?: string): Promise<PricingRoute[]>;
+    clear(): void;
+}
