@@ -8,7 +8,9 @@ import z from '@deepseek-ai/schemastery'
 import { BASE_URL, DIRECT_ENDPOINT, PROVIDER, type Status } from './protocol.ts'
 import { Account, openInSystemBrowser, readWallet } from './host/account.ts'
 import { GugaAdapter } from './host/adapter.ts'
+import { registerCatalogTool } from './host/catalog-tool.ts'
 import { endpoint, GatewayError, object, str } from './host/gateway.ts'
+import { registerImageTool } from './host/image-tool.ts'
 import { Catalog } from './host/pricing.ts'
 import { walletOf } from './host/telemetry.ts'
 import { registerRoutes } from './host/routes.ts'
@@ -83,6 +85,9 @@ export function apply(ctx: Context, config: Options): void {
   }).catch(() => { if (!disposed) ctx.logger?.warn('Could not read the Guga credential') })
 
   ctx.inject(['webServer', 'connection'], scope => registerRoutes(scope, account, status))
+  ctx.inject(['tools'], scope => registerCatalogTool(scope, async () => catalog.routes(await account.key()), () => !!registration))
+  ctx.inject(['tools', 'attachments'], scope =>
+    registerImageTool(scope, baseURL, () => account.key(), key => catalog.routes(key), () => !!registration))
   ctx.effect(() => () => {
     disposed = true
     account.cancel()

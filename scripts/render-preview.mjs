@@ -7,7 +7,7 @@ const output = resolve('.preview-shots')
 const built = resolve(output, 'site')
 await mkdir(output, { recursive: true })
 await build({ root: 'preview', build: { outDir: built, emptyOutDir: false } })
-const browser = await chromium.launch()
+const browser = await chromium.launch({ executablePath: process.env.GUGA_PREVIEW_CHROMIUM })
 try {
   for (const colorScheme of ['light', 'dark']) {
     for (const width of [1100, 420]) {
@@ -22,6 +22,27 @@ try {
       await page.goto('https://guga.preview/')
       await page.locator('.guga').waitFor()
       await page.screenshot({ path: resolve(output, `account-${colorScheme}-${width}.png`), fullPage: true })
+      await page.goto('https://guga.preview/?models')
+      const trigger = page.getByRole('button', { name: /^模型：/ })
+      await trigger.click()
+      const menu = page.getByRole('dialog', { name: '选择模型' })
+      await menu.getByRole('button', { name: '官方 API' }).waitFor()
+      await page.screenshot({ path: resolve(output, `menu-sources-${colorScheme}-${width}.png`) })
+      await menu.getByRole('button', { name: '咕嘎 API' }).click()
+      await menu.getByRole('button', { name: /DeepSeek-0.08x-福利/ }).waitFor()
+      await page.screenshot({ path: resolve(output, `menu-groups-${colorScheme}-${width}.png`) })
+      await menu.getByRole('button', { name: /DeepSeek-0.08x-福利/ }).click()
+      await menu.getByRole('button', { name: /deepseek-v4-flash/ }).waitFor()
+      await page.screenshot({ path: resolve(output, `menu-models-${colorScheme}-${width}.png`) })
+      await menu.getByRole('button', { name: /deepseek-v4-flash/ }).click()
+      if (!(await trigger.getAttribute('aria-label')).includes('deepseek-v4-flash · DeepSeek-0.08x-福利')) {
+        throw new Error('Grouped model did not become the exact active route')
+      }
+      await trigger.click()
+      await menu.getByRole('searchbox').fill('0.8x pro')
+      await menu.getByRole('button', { name: /deepseek-v4-pro/ }).waitFor()
+      await page.keyboard.press('Escape')
+      await menu.waitFor({ state: 'hidden' })
       if (errors.length) throw new Error(errors.join('\n'))
       await page.close()
     }

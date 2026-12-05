@@ -9,7 +9,7 @@ export default defineConfig([
   {
     entry: { client: 'src/client/index.ts' }, outDir: 'lib', platform: 'browser',
     format: 'cjs', dts: false, clean: false,
-    external: ['react', 'react/jsx-runtime'],
+    external: ['react', 'react/jsx-runtime', 'react-dom'],
     plugins: [{
       name: 'guga-assets',
       resolveId(source) { if (source === './guga.css') return '\0guga-style' },

@@ -1,6 +1,6 @@
 {
   "name": "dsh-guga-plugin",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "GUGA relay provider and account console for DeepSeek Harness",
   "license": "MIT",
   "type": "module",
@@ -64,8 +64,10 @@
     "@deepseek-ai/dsh-credentials": "^0.2.2-rc.1",
     "@deepseek-ai/dsh-host-webserver": "^0.2.2-rc.1",
     "@deepseek-ai/dsh-llm": "^0.2.2-rc.1",
+    "@deepseek-ai/dsh-tools": "^0.2.2-rc.1",
     "@deepseek-ai/dsh-typert-protocol": "^0.2.2-rc.1",
-    "react": "^18.2.0"
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0"
   },
   "peerDependenciesMeta": {
     "@deepseek-ai/cordis": {
@@ -113,10 +115,16 @@
     "@deepseek-ai/dsh-llm": {
       "optional": true
     },
+    "@deepseek-ai/dsh-tools": {
+      "optional": true
+    },
     "@deepseek-ai/dsh-typert-protocol": {
       "optional": true
     },
     "react": {
+      "optional": true
+    },
+    "react-dom": {
       "optional": true
     }
   },
@@ -136,6 +144,7 @@
     "@deepseek-ai/dsh-credentials": "^0.2.2-rc.1",
     "@deepseek-ai/dsh-host-webserver": "^0.2.2-rc.1",
     "@deepseek-ai/dsh-llm": "^0.2.2-rc.1",
+    "@deepseek-ai/dsh-tools": "^0.2.2-rc.1",
     "@deepseek-ai/dsh-typert-protocol": "^0.2.2-rc.1",
     "react": "^18.2.0",
     "@deepseek-ai/cosmokit": "^1.9.0",

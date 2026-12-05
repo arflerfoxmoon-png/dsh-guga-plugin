@@ -4,7 +4,15 @@ import { array, numeric, object, payload, requestJSON, str, strings, ttl, type F
 
 export interface Currency { quotaPerUnit: number; exchangeRate: number; displayType: string }
 export interface Site { currency: Currency; announcement?: string }
-export interface PricingRoute extends ModelRoute { groupRef?: string }
+export type RoutePricing =
+  | { kind: 'per_request'; usdPerRequest?: number }
+  | { kind: 'per_million_tokens'; currency: 'USD'; input?: number; output?: number; cacheRead?: number; cacheWrite?: number }
+  | { kind: 'dynamic'; mode: string; expression?: string }
+  | { kind: 'auto'; groups: string[] }
+  | { kind: 'unavailable' }
+
+export type ImageWire = 'openai-image' | 'gemini-image' | 'novelai-image'
+export interface PricingRoute extends ModelRoute { groupRef?: string; pricing: RoutePricing; imageWire?: ImageWire }
 export const defaultCurrency: Currency = { quotaPerUnit: 500_000, exchangeRate: 7.3, displayType: 'CNY' }
 export const yuan = (quota: number, currency: Currency) => quota / currency.quotaPerUnit * currency.exchangeRate
 
@@ -42,6 +50,30 @@ function categoryLabels(value: unknown) {
   return labels
 }
 
+function routePricing(row: Record<string, unknown>, ratio: number | undefined): RoutePricing {
+  const mode = str(row.billing_mode)
+  if (mode && mode !== 'ratio') {
+    return { kind: 'dynamic', mode, expression: str(row.billing_expr).slice(0, 2000) || undefined }
+  }
+  if (array(row.billing_plugin_variants).length) return { kind: 'dynamic', mode: 'plugin_variant' }
+  if (ratio === undefined) return { kind: 'unavailable' }
+  const fixed = numeric(row.model_price)
+  if (numeric(row.quota_type) === 1) {
+    return { kind: 'per_request', usdPerRequest: fixed === undefined ? undefined : fixed * ratio }
+  }
+  const modelRatio = numeric(row.model_ratio)
+  if (modelRatio === undefined) return { kind: 'unavailable' }
+  const input = modelRatio * 2 * ratio
+  const scaled = (coefficient: unknown) => {
+    const value = numeric(coefficient)
+    return value === undefined ? undefined : Number((input * value).toPrecision(12))
+  }
+  return {
+    kind: 'per_million_tokens', currency: 'USD', input: Number(input.toPrecision(12)),
+    output: scaled(row.completion_ratio), cacheRead: scaled(row.cache_ratio), cacheWrite: scaled(row.create_cache_ratio),
+  }
+}
+
 export function parsePricing(body: unknown, currency: Currency): PricingRoute[] {
   const outer = object(body)
   const data = { ...outer, ...payload(outer) }
@@ -57,26 +89,33 @@ export function parsePricing(body: unknown, currency: Currency): PricingRoute[] 
     const row = object(item)
     const model = str(row.model_name ?? row.model).trim()
     const kind = str(row.output_type ?? row.model_type).toLowerCase()
-    if (!model || /^(image|video|audio|embedding|rerank|speech)/.test(kind) ||
-        /(?:^|[/-])(embedding|rerank|whisper|tts|dall-e|midjourney|imagen|sora|veo)(?:[/-]|$)|^gpt-image/i.test(model)) continue
+    const endpoints = strings(row.supported_endpoint_types)
+    const family = model.toLowerCase().split('/').at(-1) ?? ''
+    const imageWire: ImageWire | undefined = /^nai-diffusion-/.test(family) && endpoints.includes('openai') ? 'novelai-image'
+      : /^gemini-.*-image(?:-|$)/.test(family) ? 'gemini-image'
+      : endpoints.includes('image-generation') ? 'openai-image' : undefined
+    if (!model || (!imageWire && (/^(image|video|audio|embedding|rerank|speech)/.test(kind) ||
+        /(?:^|[/-])(embedding|rerank|whisper|tts|dall-e|midjourney|imagen|sora|veo)(?:[/-]|$)|^gpt-image/i.test(model)))) continue
     const enabled = strings(row.enable_groups)
     const groups = enabled.includes('all') ? Object.keys(refs) : enabled.filter(group => groupRef(refs[group]))
     if (!groups.length) continue
     const tags = strings(row.tags)
     const meta = modelCaps(model, tags, readMeta(row))
     const wire = wireFor(model, row.api_style ?? row.wire_protocol, row.supported_endpoint_types)
-    for (const group of hasRefs && autoGroups.some(group => groups.includes(group)) ? [...groups, AUTO_GROUP] : groups) {
+    for (const group of !imageWire && hasRefs && autoGroups.some(group => groups.includes(group)) ? [...groups, AUTO_GROUP] : groups) {
       const auto = group === AUTO_GROUP
       const ratio = numeric(ratios[group])
-      const price = numeric(row.model_price)
-      const badge = auto ? 'Auto' : ratio === 0 ? 'FREE / 0x'
-        : numeric(row.quota_type) === 1 && price !== undefined ? money(price * (ratio ?? 1) * currency.exchangeRate) + '/次'
-        : ratio !== undefined ? ratio.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 4 }) + 'x' : '—'
+      const pricing: RoutePricing = auto
+        ? { kind: 'auto', groups: autoGroups.filter(g => groups.includes(g)) } : routePricing(row, ratio)
+      const badge = auto ? 'Auto'
+        : pricing.kind === 'per_request' && pricing.usdPerRequest !== undefined
+          ? money(pricing.usdPerRequest * currency.exchangeRate, pricing.usdPerRequest * currency.exchangeRate < 0.1 ? 4 : 2) + '/次'
+          : ratio !== undefined ? ratio.toLocaleString('en-US', { maximumFractionDigits: 4 }) + 'x' : '—'
       const id = routeId(group, model)
       routes.set(id, {
         id, model, group, category: auto ? '智能路由' : categories.get(group) ?? '',
         description: auto ? autoGroups.filter(g => groups.includes(g)).join(' / ') : str(descriptions[group]),
-        ratio, badge, tags, meta, wire, groupRef: auto ? 'auto' : groupRef(refs[group]),
+        ratio, badge, tags, meta, wire, pricing, imageWire, groupRef: auto ? 'auto' : groupRef(refs[group]),
       })
     }
   }

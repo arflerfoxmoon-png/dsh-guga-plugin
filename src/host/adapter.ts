@@ -65,6 +65,7 @@ export class GugaAdapter extends LlmAdapter {
     return {
       provider, id, name: group ? `${model} │ ${group}` : model,
       description: route?.description, inputModalities: input,
+      badge: route && route.badge !== '—' ? { text: route.badge, tone: 'neutral' } : undefined,
       context: { contextWindow: contextWindow ?? 200_000 }, defaultMaxTokens: maxTokens,
       reasoning: defaultEffort ? { efforts, defaultEffort: defaultEffort.id } : undefined,
     }
@@ -72,7 +73,7 @@ export class GugaAdapter extends LlmAdapter {
 
   override async listModels(provider: string) {
     const disabled = new Set(this.deps.disabled())
-    return (await this.deps.routes(await this.deps.key())).filter(route => !disabled.has(route.model))
+    return (await this.deps.routes(await this.deps.key())).filter(route => !route.imageWire && !disabled.has(route.model))
       .map(route => this.modelInfo(provider, route.id, route))
   }
 
@@ -87,7 +88,7 @@ export class GugaAdapter extends LlmAdapter {
     const { group } = splitRoute(options.model)
     const routes = await this.deps.routes(key)
     const route = routes.find(route => route.id === options.model)
-    if (!route || (group && !route.groupRef)) {
+    if (!route || route.imageWire || (group && !route.groupRef)) {
       throw new LlmError('该模型或分组已不可用，请重新选择。', 'UNKNOWN_MODEL')
     }
     const wire = route.wire

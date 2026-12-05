@@ -110,3 +110,90 @@
 .guga-connection { display: grid; gap: 10px; padding-top: 14px; border-top: 1px solid var(--guga-line); }
 .guga-user-code { font-size: 1.5rem; width: fit-content; padding: 4px 10px; background: var(--guga-elevated); letter-spacing: .08em; }
 .guga-connection a { width: fit-content; color: inherit; overflow-wrap: anywhere; }
+.guga-model-trigger, .guga-model-menu {
+  font: 400 14px/1.45 system-ui, "Microsoft YaHei UI", sans-serif;
+}
+.guga-model-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  max-width: min(270px, 49vw);
+  padding: 5px 8px;
+  color: inherit;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
+}
+.guga-model-trigger > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.guga-model-trigger small { opacity: .65; }
+.guga-model-menu {
+  position: fixed;
+  z-index: 1000;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  width: min(360px, calc(100vw - 24px));
+  padding: 6px;
+  background: var(--dsw-alias-bg-layer-1, Canvas);
+  color: var(--dsw-alias-text-primary, CanvasText);
+  border: 1px solid color-mix(in srgb, currentColor 15%, transparent);
+  border-radius: 12px;
+  box-shadow: 0 8px 28px #0002, 0 2px 6px #0001;
+  outline: none;
+}
+.guga-model-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 6px 4px;
+}
+.guga-model-header strong { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
+.guga-model-menu button {
+  background: transparent;
+  color: inherit;
+  border: 0;
+  border-radius: 6px;
+  font: inherit;
+  cursor: pointer;
+}
+.guga-model-menu button:disabled { cursor: default; opacity: .6; }
+.guga-model-header button { padding: 4px 8px; font-size: 18px; }
+.guga-model-header .guga-model-effort { font-size: 12px; white-space: nowrap; }
+.guga-model-search {
+  box-sizing: border-box;
+  flex: none;
+  min-width: 0;
+  margin: 0 4px 5px;
+  padding: 7px 8px;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+  border-radius: 6px;
+}
+.guga-model-list { overflow-y: auto; overscroll-behavior: contain; }
+.guga-model-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 38px;
+  padding: 6px 10px;
+  text-align: start;
+}
+.guga-model-row > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.guga-model-row small { font-size: 12px; opacity: .72; }
+.guga-model-row > small { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.guga-model-context { display: block; }
+.guga-model-trigger:hover, .guga-model-menu button:hover:not(:disabled) {
+  background: color-mix(in srgb, currentColor 8%, transparent);
+}
+.guga-model-row[aria-pressed="true"] { background: color-mix(in srgb, #3c79df 14%, transparent); }
+.guga-model-note { margin: 6px 10px; font-size: 12px; overflow-wrap: anywhere; }
+@media (pointer: coarse) {
+  .guga-model-row { min-height: 44px; }
+}

@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from 'vitest'
 import { Account, affiliateURL } from '../src/host/account.ts'
 import { GugaAdapter } from '../src/host/adapter.ts'
 import { defaultCurrency, parsePricing } from '../src/host/pricing.ts'
+import { catalogPage } from '../src/host/catalog-tool.ts'
+import { generateImage } from '../src/host/image-tool.ts'
 import type { GenerateOptions } from '@deepseek-ai/dsh-llm'
 
 const baseURL = 'https://guga.example'
@@ -82,4 +84,64 @@ it('advertises only usable groups and streams against the selected group with th
   expect(chunks.at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'stop' } })
   await expect(collect(adapter.stream({ ...options, model: 'private::gpt-4o-mini' }))).rejects.toThrow()
   expect(fetcher).toHaveBeenCalledTimes(1)
+})
+
+it('lists exact child routes with group-adjusted prices without inventing a fixed price for Auto or dynamic billing', () => {
+  const routes = parsePricing({
+    data: [
+      { model_name: 'deepseek-v4-pro', enable_groups: ['福利', '破甲', '私有'],
+        model_ratio: 2, completion_ratio: 4, cache_ratio: .1 },
+      { model_name: 'dynamic', enable_groups: ['福利'], model_ratio: 0, billing_mode: 'tiered_expr',
+        billing_expr: 'tier("low", p * 1)' },
+    ],
+    group_refs: { 福利: '#8', 破甲: '#9' }, group_ratio: { 福利: .08, 破甲: .8 },
+    auto_groups: ['福利', '破甲'],
+  }, defaultCurrency)
+  expect(catalogPage(routes, { group: '福利', model: 'deepseek' })).toMatchObject({
+    provider: 'guga', total: 1,
+    models: [{ id: '福利::deepseek-v4-pro', groupRatio: .08,
+      pricing: { kind: 'per_million_tokens', currency: 'USD', input: .32, output: 1.28, cacheRead: .032 } }],
+  })
+  expect(catalogPage(routes, { group: '破甲', model: 'deepseek' })).toMatchObject({
+    models: [{ id: '破甲::deepseek-v4-pro', groupRatio: .8, pricing: { input: 3.2 } }],
+  })
+  expect(catalogPage(routes, { group: 'Auto', model: 'deepseek' })).toMatchObject({
+    models: [{ pricing: { kind: 'auto', groups: ['福利', '破甲'] } }],
+  })
+  expect(catalogPage(routes, { group: '福利', model: 'dynamic' })).toMatchObject({
+    models: [{ pricing: { kind: 'dynamic', mode: 'tiered_expr', expression: 'tier("low", p * 1)' } }],
+  })
+  expect(catalogPage(routes, { group: '私有' })).toMatchObject({ total: 0 })
+})
+
+it('uses the saved account and the exact image group, without advertising images as chat models', async () => {
+  const route = '图片分组::gpt-image-2'
+  const routes = parsePricing({
+    data: [{ model_name: 'gpt-image-2', enable_groups: ['图片分组'], supported_endpoint_types: ['image-generation'],
+      quota_type: 1, model_price: .02 }],
+    group_ratio: { 图片分组: 1 }, group_refs: { 图片分组: '#7' }, auto_groups: ['图片分组'],
+  }, defaultCurrency)
+  expect(catalogPage(routes, { kind: 'image' })).toMatchObject({
+    models: [{ id: route, pricing: { kind: 'per_request', usdPerRequest: .02 } }],
+  })
+  const fetcher = vi.fn<typeof fetch>(async (url, init) => {
+    expect(url).toBe(baseURL + '/v1/images/generations')
+    expect(new Headers(init?.headers).get('x-guga-group')).toBe('#7')
+    expect(new Headers(init?.headers).get('authorization')).toBe('Bearer ' + fixtureKey)
+    expect(JSON.parse(String(init?.body))).toEqual({ model: 'gpt-image-2', prompt: 'test image', n: 1 })
+    return reply({ data: [{ url: 'https://cdn.example/image.png' }] })
+  })
+  const attachments = { saveImage: vi.fn() }
+  const adapter = new GugaAdapter({
+    key: async () => fixtureKey, routes: async () => routes, endpoint: () => baseURL,
+    disabled: () => [], meta: () => ({}), antiDegrade: () => false, attachments: () => undefined, fetcher,
+  })
+  expect(await adapter.listModels('guga')).toEqual([])
+  const signal = new AbortController().signal
+  await expect(generateImage(fetcher, baseURL, fixtureKey, routes, attachments, '私人组::gpt-image-2', 'test image', signal))
+    .rejects.toThrow('路由不可用')
+  expect(await generateImage(fetcher, baseURL, fixtureKey, routes, attachments, route, 'test image', signal))
+    .toEqual({ group: '图片分组', model: 'gpt-image-2', url: 'https://cdn.example/image.png' })
+  expect(fetcher).toHaveBeenCalledTimes(1)
+  expect(attachments.saveImage).not.toHaveBeenCalled()
 })

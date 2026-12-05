@@ -9,8 +9,31 @@ export interface Site {
     currency: Currency;
     announcement?: string;
 }
+export type RoutePricing = {
+    kind: 'per_request';
+    usdPerRequest?: number;
+} | {
+    kind: 'per_million_tokens';
+    currency: 'USD';
+    input?: number;
+    output?: number;
+    cacheRead?: number;
+    cacheWrite?: number;
+} | {
+    kind: 'dynamic';
+    mode: string;
+    expression?: string;
+} | {
+    kind: 'auto';
+    groups: string[];
+} | {
+    kind: 'unavailable';
+};
+export type ImageWire = 'openai-image' | 'gemini-image' | 'novelai-image';
 export interface PricingRoute extends ModelRoute {
     groupRef?: string;
+    pricing: RoutePricing;
+    imageWire?: ImageWire;
 }
 export declare const defaultCurrency: Currency;
 export declare const yuan: (quota: number, currency: Currency) => number;

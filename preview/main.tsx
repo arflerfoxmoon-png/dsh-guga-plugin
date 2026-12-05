@@ -1,5 +1,7 @@
 import { createRoot } from 'react-dom/client'
 import { GugaSection } from '../src/client/GugaSection.tsx'
+import { ModelMenu } from '../src/client/model-menu.tsx'
+import type { ModelDirectoryState } from '@deepseek-ai/dsh-client-ui-model-selection/client'
 import { BASE_URL, DIRECT_ENDPOINT, type Status } from '../src/protocol.ts'
 
 const status: Status = {
@@ -12,4 +14,32 @@ const status: Status = {
     subscriptions: [],
   },
 }
-createRoot(document.getElementById('root')!).render(<GugaSection status={status}/>)
+const root = createRoot(document.getElementById('root')!)
+if (location.search === '?models') {
+  document.documentElement.style.colorScheme = 'light dark'
+  let snapshot: ModelDirectoryState = {
+    current: { provider: 'guga', model: 'DeepSeek-0.8x-破甲::deepseek-v4-pro' },
+    routable: true, pending: null, status: 'ready', failures: [], error: null,
+    groups: [
+      { id: 'deepseek', name: 'DeepSeek API', models: [{ id: 'deepseek-v4-pro', name: 'DeepSeek V4 Pro' }] },
+      { id: 'guga', name: '咕嘎 API', models: [
+        { id: 'DeepSeek-0.8x-破甲::deepseek-v4-pro', name: 'deepseek-v4-pro', badge: { text: '0.8x', tone: 'neutral' } },
+        { id: 'DeepSeek-0.08x-福利::deepseek-v4-pro', name: 'deepseek-v4-pro', badge: { text: '0.08x', tone: 'neutral' } },
+        { id: 'DeepSeek-0.08x-福利::deepseek-v4-flash', name: 'deepseek-v4-flash', badge: { text: '0.08x', tone: 'neutral' } },
+        { id: 'GPT-0.35x-高缓存满血::gpt-5.6-sol', name: 'gpt-5.6-sol' },
+      ] },
+      { id: 'custom', name: '开发环境', models: [{ id: 'custom-1', name: '开发环境模型' }] },
+    ],
+  }
+  const listeners = new Set<() => void>()
+  root.render(<div style={{ position: 'absolute', bottom: 120, left: 24 }}>
+    <ModelMenu locked={false} available load={() => {}} directory={{
+      getSnapshot: () => snapshot,
+      subscribe(fn) { listeners.add(fn); return () => { listeners.delete(fn) } },
+    }} select={async current => {
+      snapshot = { ...snapshot, current }
+      for (const fn of listeners) fn()
+      return { ok: true, value: undefined }
+    }}/>
+  </div>)
+} else root.render(<GugaSection status={status}/>)
