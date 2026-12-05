@@ -128,8 +128,8 @@ it('uses the saved account and the exact image group, without advertising images
     expect(url).toBe(baseURL + '/v1/images/generations')
     expect(new Headers(init?.headers).get('x-guga-group')).toBe('#7')
     expect(new Headers(init?.headers).get('authorization')).toBe('Bearer ' + fixtureKey)
-    expect(JSON.parse(String(init?.body))).toEqual({ model: 'gpt-image-2', prompt: 'test image', n: 1 })
-    return reply({ data: [{ url: 'https://cdn.example/image.png' }] })
+    expect(JSON.parse(String(init?.body))).toEqual({ model: 'gpt-image-2', prompt: 'test image', n: 1, response_format: 'url' })
+    return Response.json({ data: [{ url: 'https://cdn.example/image.png' }] }, { headers: { 'x-oneapi-request-id': 'req-guga-test' } })
   })
   const attachments = { saveImage: vi.fn() }
   const adapter = new GugaAdapter({
@@ -141,7 +141,7 @@ it('uses the saved account and the exact image group, without advertising images
   await expect(generateImage(fetcher, baseURL, fixtureKey, routes, attachments, '私人组::gpt-image-2', 'test image', signal))
     .rejects.toThrow('路由不可用')
   expect(await generateImage(fetcher, baseURL, fixtureKey, routes, attachments, route, 'test image', signal))
-    .toEqual({ group: '图片分组', model: 'gpt-image-2', url: 'https://cdn.example/image.png' })
+    .toEqual({ group: '图片分组', model: 'gpt-image-2', url: 'https://cdn.example/image.png', requestId: 'req-guga-test' })
   expect(fetcher).toHaveBeenCalledTimes(1)
   expect(attachments.saveImage).not.toHaveBeenCalled()
 })

@@ -1,31 +1,40 @@
-import { randomInt } from 'node:crypto'
+import { createHash, randomInt, randomUUID } from 'node:crypto'
+import { setTimeout as delay } from 'node:timers/promises'
 import type { Context } from '@deepseek-ai/cordis'
 import type { AttachmentStore } from '@deepseek-ai/dsh-attachment'
 import type { ImageAttachmentRef, ImageMediaType } from '@deepseek-ai/dsh-attachment/types'
 import { attributionHeaders } from '@deepseek-ai/dsh-llm'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { array, GatewayError, object, str, type Fetch } from './gateway.ts'
+import { imagePromptLimit, imageSettings, novelDimensions, type ImageOptions } from './image-rules.ts'
 import { groupHeaders, type PricingRoute } from './pricing.ts'
 
-const deadline = 150_000
-const maxResponseBytes = 24 * 1024 * 1024
+const deadline = 8 * 60_000
+const maxResponseBytes = 64 * 1024 * 1024
 const formats = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif' }
 
-function imageRequest(route: PricingRoute, prompt: string) {
+function imageRequest(route: PricingRoute, prompt: string, options: ImageOptions) {
   const { model } = route
+  const { size, ratio, canvas } = imageSettings(route, options)
   if (route.imageWire === 'gemini-image') {
     return { path: '/v1beta/models/' + encodeURIComponent(model.replace(/^models\//, '')) + ':generateContent',
       body: { contents: [{ role: 'user', parts: [{ text: prompt }] }],
-        generationConfig: { responseModalities: ['IMAGE'] } } }
+        generationConfig: { responseModalities: ['IMAGE'],
+          ...(size && { imageConfig: { imageSize: size, aspectRatio: ratio } }) } } }
   }
   if (route.imageWire === 'novelai-image') {
-    const drawing = { prompt, size: [1024, 1024], n_samples: 1, steps: 28, scale: 5, quality: false,
+    const drawing = { prompt, negative_prompt: options.negative_prompt?.trim() ?? '', size: novelDimensions(size, ratio),
+      n_samples: 1, steps: 28, scale: 5, quality: false,
       uc_preset: 'none', seed: randomInt(0x1_0000_0000), sampler: 'k_euler_ancestral', noise_schedule: 'karras', image_format: 'png' }
     return { path: '/v1/chat/completions',
       body: { model, stream: false, messages: [{ role: 'user', content: JSON.stringify(drawing) }] } }
   }
+  if (canvas && size) {
+    const [width, height] = size.split('x')
+    prompt += '\n\nCanvas requirement: exactly ' + width + ' pixels wide by ' + height + ' pixels high; aspect ratio ' + ratio + '.'
+  }
   return { path: '/v1/images/generations',
-    body: { model, prompt, n: 1, ...(route.group.toLowerCase().includes('4k') && { size: '4K' }) } }
+    body: { model, prompt, n: 1, ...(size && { size }), ...(model.startsWith('gpt-image-') && { response_format: 'url' }) } }
 }
 
 async function boundedJSON(response: Response) {
@@ -71,11 +80,12 @@ function mediaType(bytes: Buffer): ImageMediaType {
 export async function generateImage(
   fetcher: Fetch, baseURL: string, key: string, routes: readonly PricingRoute[],
   attachments: Pick<AttachmentStore, 'saveImage'>, id: string, prompt: string, signal: AbortSignal,
+  options: ImageOptions = {}, onResponse?: (requestId: string) => void,
 ) {
   const route = routes.find(route => route.id === id && route.imageWire && route.groupRef && route.groupRef !== 'auto')
   if (!route) throw new Error('该生图路由不可用，请用 guga_catalog 查询当前账号的生图模型和分组。')
-  if (!prompt.trim() || prompt.length > 8000) throw new Error('生图提示词须为 1 至 8000 字符。')
-  const { path, body } = imageRequest(route, prompt.trim())
+  if (!prompt.trim() || prompt.length > imagePromptLimit) throw new Error('生图提示词须为 1 至 8000 字符。')
+  const { path, body } = imageRequest(route, prompt.trim(), options)
   const response = await fetcher(baseURL + path, {
     method: 'POST', redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(deadline)]),
     headers: {
@@ -88,6 +98,8 @@ export async function generateImage(
     if (signal.aborted) throw error
     throw new GatewayError(502, '咕嘎生图响应中断。请先查看站内用量记录，再决定是否重试。')
   })
+  const requestId = response.headers.get('x-oneapi-request-id') ?? undefined
+  if (requestId) onResponse?.(requestId)
   if (!response.ok) {
     await response.body?.cancel().catch(() => {})
     throw new GatewayError(response.status, `咕嘎生图失败（HTTP ${response.status}）。请检查该分组的可用性或余额。`)
@@ -98,44 +110,136 @@ export async function generateImage(
     const bytes = Buffer.from(result.base64, 'base64')
     const type = mediaType(bytes)
     const attachment = await attachments.saveImage({ data: bytes, mediaType: type, name: 'guga-image.' + formats[type] })
-    return { model: route.model, group: route.group, attachment }
+    return { model: route.model, group: route.group, attachment, requestId }
   }
   if (result.url) {
     let link: URL | undefined
     try { link = new URL(result.url) } catch { /* Reject unrecognized links. */ }
     if (link?.protocol === 'https:' && !link.username && !link.password && link.href.length <= 8192) {
-      return { model: route.model, group: route.group, url: link.href }
+      return { model: route.model, group: route.group, url: link.href, requestId }
     }
   }
   throw new GatewayError(502, '咕嘎未返回可显示的图片。请先查看站内用量记录。')
 }
 
+type JobReceipt = {
+  jobId: string
+  state: 'pending' | 'completed' | 'incomplete'
+  model: string
+  group: string
+  requestId?: string
+  usageLogs: string
+  attachment?: ImageAttachmentRef
+  url?: string
+  message?: string
+}
+
 export function registerImageTool(ctx: Context, baseURL: string, key: () => Promise<string | undefined>,
   catalog: (key: string) => Promise<PricingRoute[]>, connected: () => boolean) {
+  const lifetime = new AbortController()
+  const jobs = new Map<string, { owner: string; fingerprint: string; started: number; receipt: JobReceipt; done: Promise<void> }>()
+  const digest = (value: string) => createHash('sha256').update(value).digest('hex')
+  const usageLogs = (requestId?: string) => {
+    const url = new URL('/usage-logs/common', baseURL)
+    url.searchParams.set('token', 'DSH-Guga')
+    if (requestId) url.searchParams.set('requestId', requestId)
+    return url.href
+  }
+  ctx.effect(() => () => { lifetime.abort(); jobs.clear() })
+  const output = {
+    schema: { type: 'string' as const },
+    render: (_args: unknown, value: string) => {
+      const receipt: JobReceipt = JSON.parse(value)
+      const state = { pending: '生图进行中', completed: '已生成图片', incomplete: '未收到图片，请核对站内用量' }[receipt.state]
+      const label = [
+        '咕嘎 · ' + state + ' · ' + receipt.group + ' / ' + receipt.model,
+        '任务 ID ' + receipt.jobId,
+        receipt.requestId && '请求 ID ' + receipt.requestId,
+        receipt.message, receipt.url, '查看调用记录 ' + receipt.usageLogs,
+      ].filter(Boolean).join('\n')
+      return [
+        { type: 'text' as const, text: label },
+        ...(receipt.attachment ? [{ type: 'image' as const, attachment: receipt.attachment }] : []),
+      ]
+    },
+  }
   ctx.tools.register(defineTool({
     name: 'guga_generate_image',
-    description: 'Generate one image with the connected Guga account when the user asks for an image. This is a paid '
-      + 'call on the chosen Guga group. First query guga_catalog with kind="image" and use an exact returned ID. '
-      + 'Do not retry an uncertain call automatically. Show the result or share its image link with the user.',
+    description: 'Submit one paid text-to-image request with the connected Guga account. First query guga_catalog with '
+      + 'kind="image" and follow the image rules for the exact route (group and model). Call this once, then call '
+      + 'guga_image_status in a separate tool call using jobId. If submission times out, call guga_image_status without '
+      + 'job_id to find the latest job. For timeout, incomplete delivery or large response, check the usage logs and '
+      + 'share the receipt. Never resubmit or use raw HTTP/code to work around a failed delivery without fresh user approval.',
     parameters: {
       route: { type: 'string', required: true, description: 'Exact image route ID from guga_catalog, including its group.' },
       prompt: { type: 'string', required: true, description: 'Text prompt for one new image.' },
+      size: { type: 'string', description: 'Output size from the route’s image rules. Omit for the route default.' },
+      aspect_ratio: { type: 'string', description: 'Width:height from the route’s image rules.' },
+      negative_prompt: { type: 'string', description: 'Optional negative prompt, only for NovelAI.' },
+      new_generation: { type: 'boolean', description: 'True only if the user explicitly requested a fresh paid generation with the same parameters.' },
     },
-    timeoutMs: deadline + 15_000,
-    output: {
-      schema: { type: 'string' },
-      render: (_args, value) => {
-        const result: { model: string; group: string; url?: string; attachment?: ImageAttachmentRef } = JSON.parse(value)
-        const label = `咕嘎已生成图片 · ${result.group} / ${result.model}`
-        if (result.attachment) return [{ type: 'text', text: label }, { type: 'image', attachment: result.attachment }]
-        return [{ type: 'text', text: label + '\n' + result.url }]
-      },
-    },
-    async execute({ route, prompt }, { signal }) {
+    timeoutMs: 30_000,
+    output,
+    async execute({ route, prompt, size, aspect_ratio, negative_prompt, new_generation }, { signal, agent }) {
       const token = await key()
       if (!token) throw new Error('请先连接咕嘎账号。')
       const routes = await catalog(token)
-      return JSON.stringify(await generateImage(fetch, baseURL, token, routes, ctx.attachments, route, prompt, signal))
+      const selected = routes.find(row => row.id === route && row.imageWire && row.groupRef && row.groupRef !== 'auto')
+      if (!selected) throw new Error('该生图路由不可用，请先查询 guga_catalog。')
+      const text = prompt.trim()
+      if (!text || text.length > imagePromptLimit) throw new Error('生图提示词须为 1 至 8000 字符。')
+      const options = { size, aspect_ratio, negative_prompt }
+      const settings = imageSettings(selected, options)
+      const owner = digest(JSON.stringify([token, agent?.session.id]))
+      const fingerprint = digest(JSON.stringify([route, text, settings, negative_prompt?.trim() ?? '']))
+      signal.throwIfAborted()
+      lifetime.signal.throwIfAborted()
+      const now = Date.now()
+      for (const [id, job] of jobs) {
+        if (job.receipt.state !== 'pending' && now - job.started > 30 * 60_000) jobs.delete(id)
+      }
+      const previous = [...jobs.values()].reverse().find(job => job.owner === owner && job.fingerprint === fingerprint)
+      if (previous && (previous.receipt.state === 'pending' || !new_generation)) return JSON.stringify(previous.receipt)
+      const jobId = randomUUID()
+      const receipt: JobReceipt = { jobId, state: 'pending', model: selected.model, group: selected.group, usageLogs: usageLogs() }
+      const done = generateImage(fetch, baseURL, token, routes, ctx.attachments, route, text, lifetime.signal, options, requestId => {
+        receipt.requestId = requestId
+        receipt.usageLogs = usageLogs(requestId)
+      }).then(
+        result => { Object.assign(receipt, result, { state: 'completed' }) },
+        error => { Object.assign(receipt, { state: 'incomplete',
+          message: error instanceof GatewayError ? error.message : '图片接收中断，请先查询扣费记录。' }) },
+      )
+      jobs.set(jobId, { owner, fingerprint, started: now, receipt, done })
+      return JSON.stringify(receipt)
+    },
+  }), { when: connected })
+  ctx.tools.register(defineTool({
+    name: 'guga_image_status',
+    description: 'Check a submitted Guga image job and return its image or a usage log receipt. This never generates or '
+      + 'charges for a new image. If pending, poll in another tool call. On incomplete delivery, show the request ID '
+      + 'and usage log link to the user. A missing job after a DSH restart requires checking usage logs before any new call.',
+    parameters: {
+      job_id: { type: 'string', description: 'Previously returned jobId. Omit to find the latest job in this session.' },
+      wait: { type: 'boolean', description: 'Wait up to 15 seconds for a pending job. Defaults to true.' },
+    },
+    timeoutMs: 25_000,
+    output,
+    isConcurrencySafe: () => true,
+    async execute({ job_id, wait }, { signal, agent }) {
+      const token = await key()
+      if (!token) throw new Error('请先连接咕嘎账号。')
+      const owner = digest(JSON.stringify([token, agent?.session.id]))
+      const job = job_id ? jobs.get(job_id) : [...jobs.values()].reverse().find(job => job.owner === owner)
+      if (!job || job.owner !== owner) throw new Error('当前会话无该生图回执。请先查询用量记录 ' + usageLogs())
+      if (job.receipt.state === 'pending' && wait !== false) {
+        const timer = new AbortController()
+        try {
+          await Promise.race([job.done, delay(15_000, undefined, { signal: AbortSignal.any([timer.signal, signal]) })])
+        } finally { timer.abort() }
+      }
+      signal.throwIfAborted()
+      return JSON.stringify(job.receipt)
     },
   }), { when: connected })
 }

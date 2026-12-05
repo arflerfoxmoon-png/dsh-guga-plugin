@@ -1,6 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { PROVIDER } from '../protocol.ts'
+import { imageRules } from './image-rules.ts'
 import type { PricingRoute } from './pricing.ts'
 
 type Search = { group?: string; model?: string; kind?: 'chat' | 'image'; offset?: number }
@@ -32,7 +33,14 @@ export function catalogPage(routes: readonly PricingRoute[], search: Search) {
     provider: PROVIDER, total: matches.length, nextOffset: offset + pageSize < matches.length ? offset + pageSize : undefined,
     models: matches.slice(offset, offset + pageSize).map(route => ({
       id: route.id, name: route.model, group: route.group, kind: route.imageWire ? 'image' : 'chat',
-      groupRatio: route.ratio, pricing: route.pricing,
+      groupRatio: route.ratio, pricing: route.pricing, advertisedRate: route.badge,
+      groupDescription: route.description || undefined,
+      image: imageRules(route),
+      chat: route.imageWire ? undefined : {
+        protocol: route.wire, inputs: route.meta.input, contextWindow: route.meta.contextWindow,
+        maxOutputTokens: route.meta.maxTokens, reasoning: route.meta.reasoning,
+        delegation: 'Use list_subagent_models to verify this exact Guga route is allowed before delegating.',
+      },
     })),
   }
 }
@@ -44,7 +52,8 @@ export function registerCatalogTool(ctx: Context, catalog: () => Promise<Pricing
       + 'group overview. Filter by group or model to get exact model IDs and pricing. Auto and dynamic prices '
       + 'depend on the final route or billing conditions. For delegation, first check list_subagent_models, then '
       + 'give the native subagent tool provider="guga" and the exact allowed model ID. For image creation, use '
-      + 'kind="image" then pass the exact ID to guga_generate_image. Listing does not authorize subagent routing.',
+      + 'kind="image", use only the options in the selected route’s image rules, submit once with guga_generate_image, '
+      + 'then use guga_image_status for the result or usage receipt. Select a different price group only with user approval.',
     parameters: {
       group: { type: 'string', description: 'Group name or substring, e.g. 0.08 or 福利.' },
       model: { type: 'string', description: 'Model name or substring, e.g. deepseek.' },
