@@ -11,7 +11,7 @@ export type RoutePricing =
   | { kind: 'auto'; groups: string[] }
   | { kind: 'unavailable' }
 
-export type ImageWire = 'openai-image' | 'gemini-image' | 'novelai-image'
+export type ImageWire = 'openai-image' | 'gemini-image' | 'gemini-chat-image' | 'novelai-image'
 export interface PricingRoute extends ModelRoute { groupRef?: string; pricing: RoutePricing; imageWire?: ImageWire }
 export const defaultCurrency: Currency = { quotaPerUnit: 500_000, exchangeRate: 7.3, displayType: 'CNY' }
 export const yuan = (quota: number, currency: Currency) => quota / currency.quotaPerUnit * currency.exchangeRate
@@ -92,8 +92,8 @@ export function parsePricing(body: unknown, currency: Currency): PricingRoute[] 
     const endpoints = strings(row.supported_endpoint_types)
     const family = model.toLowerCase().split('/').at(-1) ?? ''
     const imageWire: ImageWire | undefined = /^nai-diffusion-/.test(family) && endpoints.includes('openai') ? 'novelai-image'
-      : /^gemini-.*-image(?:-|$)/.test(family) ? 'gemini-image'
-      : endpoints.includes('image-generation') ? 'openai-image' : undefined
+      : /^gemini-.*-image(?:-|$)/.test(family) ? (endpoints.includes('openai') && !endpoints.includes('gemini') ? 'gemini-chat-image' : 'gemini-image')
+      : endpoints.includes('image-generation') || /^gpt-image-/.test(family) ? 'openai-image' : undefined
     if (!model || (!imageWire && (/^(image|video|audio|embedding|rerank|speech)/.test(kind) ||
         /(?:^|[/-])(embedding|rerank|whisper|tts|dall-e|midjourney|imagen|sora|veo)(?:[/-]|$)|^gpt-image/i.test(model)))) continue
     const enabled = strings(row.enable_groups)

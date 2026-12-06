@@ -4,23 +4,43 @@
 
 连接后，AI 可以调用 `guga_catalog` 查看当前账号可用的分组、模型、价格和调用条件。固定费率按站端目录计算，动态价格和 Auto 路由会列出计费规则或候选分组。
 
-在对话里指定咕嘎生图模型和分组即可。AI 会查询该路由支持的尺寸、宽高比和提示词参数，通过 `guga_generate_image` 提交一张图，再用 `guga_image_status` 取回结果。生图沿用已绑定账号的余额。每个任务回执带有用量记录链接，收到站点响应后还会显示站点请求 ID。任务状态保留在本次 DSH 运行中，重启后可在站内核账。
+在对话里指定咕嘎生图模型和分组即可。GPT Image、Gemini Image 和 NovelAI 会按各自的协议提交。AI 会先查该路由支持的尺寸、宽高比和提示词参数，再用 `guga_generate_image` 提交一张图，用 `guga_image_status` 取回会话附件。DSH 压缩预览时会同时提供原图文件。生图沿用已绑定账号的余额。
+
+每个任务回执带有用量记录链接，收到站点响应后还会显示站点请求 ID。任务状态保留在本次 DSH 运行中，重启后可在站内核账。
 
 在咕嘎「使用日志 → 通用日志」按令牌名称 `DSH-Guga` 查看插件调用，或按回执里的请求 ID 定位单笔。等待超时或图片未送达时，先看状态和扣费记录，再决定是否重新生成。
 
 要让 AI 用另一个分组的模型作为子代理，在「插件 → 官方 → 子代理」启用模型选择，勾选允许委派的咕嘎模型，然后新建会话。主会话可以用 0.8x 分组，同时请 AI 用获准的 0.08x 分组模型处理一项子任务。委派沿用 DSH 原生的会话授权。
 
-在 DSH Web 的「设置 → 咕嘎 API」连接账号，打开咕嘎网页登录，核对设备确认码并允许接入。授权完成后，在 DSH 的模型选择器里选择「咕嘎 API」下的模型和分组。断开连接会请求咕嘎撤销该授权令牌。
+## 安装与连接
 
-## 本地安装
+使用内置 DSH 核心为 `0.2.2-rc.5` 或兼容版本的 DSH Desktop Beta，或使用 Node.js 24.9 以上运行 DSH Web。
 
-使用 Node.js 24.9 以上和 DSH Web 0.2.2-rc.5。
+1. 在 DSH Desktop 的插件管理器打开安装插件，将下面的发布包地址粘贴到安装输入框。
+2. 安装完成后重启 DSH。在「设置 → 咕嘎 API」点连接，登录咕嘎网页，核对验证码后授权。
+3. 在模型选择器中选「咕嘎 API → 分组 → 模型」。断开连接时，插件会请求咕嘎撤销该授权令牌。
+
+发布包地址
+
+```text
+https://github.com/arflerfoxmoon-png/dsh-guga-plugin/releases/download/v0.3.0/dsh-guga-plugin-0.3.0.tgz
+```
+
+DSH Web 用户可以在终端安装同一发布包。
+
+```powershell
+dsh plugin --profile web add https://github.com/arflerfoxmoon-png/dsh-guga-plugin/releases/download/v0.3.0/dsh-guga-plugin-0.3.0.tgz
+dsh web
+```
+
+## 从源码构建
+
 
 ```powershell
 pnpm install --frozen-lockfile
 pnpm run build
 npm pack
-dsh plugin --profile web add (Resolve-Path ./dsh-guga-plugin-0.2.1.tgz).Path
+dsh plugin --profile web add (Resolve-Path ./dsh-guga-plugin-0.3.0.tgz).Path
 dsh web
 ```
 

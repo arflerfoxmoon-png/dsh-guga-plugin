@@ -56,6 +56,7 @@ export declare function catalogPage(routes: readonly PricingRoute[], search: Sea
             referenceImages: false;
             editing: false;
         } | {
+            geometry?: string | undefined;
             sizes: string[];
             aspectRatios: string[];
             defaultSize: string;
@@ -77,6 +78,20 @@ export declare function catalogPage(routes: readonly PricingRoute[], search: Sea
                 readonly '2:3': "1024x1536";
             };
             defaultSize: "1024x1024";
+            tool: "guga_generate_image";
+            statusTool: "guga_image_status";
+            protocol: import("./pricing.ts").ImageWire;
+            count: 1;
+            promptMaxCharacters: 8000;
+            input: "text";
+            funding: "wallet";
+            referenceImages: false;
+            editing: false;
+        } | {
+            sizes: string[];
+            defaultSize: string;
+            aspectRatios: string[];
+            defaultAspectRatio: string;
             tool: "guga_generate_image";
             statusTool: "guga_image_status";
             protocol: import("./pricing.ts").ImageWire;

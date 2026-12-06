@@ -128,10 +128,13 @@ it('uses the saved account and the exact image group, without advertising images
     expect(url).toBe(baseURL + '/v1/images/generations')
     expect(new Headers(init?.headers).get('x-guga-group')).toBe('#7')
     expect(new Headers(init?.headers).get('authorization')).toBe('Bearer ' + fixtureKey)
-    expect(JSON.parse(String(init?.body))).toEqual({ model: 'gpt-image-2', prompt: 'test image', n: 1, response_format: 'url' })
+    expect(JSON.parse(String(init?.body))).toEqual({ model: 'gpt-image-2', prompt: 'test image', n: 1, response_format: 'b64_json' })
     return Response.json({ data: [{ url: 'https://cdn.example/image.png' }] }, { headers: { 'x-oneapi-request-id': 'req-guga-test' } })
   })
-  const attachments = { saveImage: vi.fn() }
+  const bytes = Buffer.from('89504e470d0a1a0a', 'hex')
+  const attachment = { mediaType: 'image/png', bytes: bytes.length }
+  const getImage = vi.fn(async (_url: URL) => bytes)
+  const attachments = { saveImage: vi.fn(async () => attachment as never), saveFile: vi.fn() }
   const adapter = new GugaAdapter({
     key: async () => fixtureKey, routes: async () => routes, endpoint: () => baseURL,
     disabled: () => [], meta: () => ({}), antiDegrade: () => false, attachments: () => undefined, fetcher,
@@ -140,8 +143,9 @@ it('uses the saved account and the exact image group, without advertising images
   const signal = new AbortController().signal
   await expect(generateImage(fetcher, baseURL, fixtureKey, routes, attachments, '私人组::gpt-image-2', 'test image', signal))
     .rejects.toThrow('路由不可用')
-  expect(await generateImage(fetcher, baseURL, fixtureKey, routes, attachments, route, 'test image', signal))
-    .toEqual({ group: '图片分组', model: 'gpt-image-2', url: 'https://cdn.example/image.png', requestId: 'req-guga-test' })
+  expect(await generateImage(fetcher, baseURL, fixtureKey, routes, attachments, route, 'test image', signal, {}, undefined, getImage))
+    .toMatchObject({ group: '图片分组', model: 'gpt-image-2', attachment, requestId: 'req-guga-test' })
   expect(fetcher).toHaveBeenCalledTimes(1)
-  expect(attachments.saveImage).not.toHaveBeenCalled()
+  expect(String(getImage.mock.calls[0]?.[0])).toBe('https://cdn.example/image.png')
+  expect(attachments.saveImage).toHaveBeenCalledOnce()
 })

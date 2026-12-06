@@ -3,6 +3,11 @@ import type { PricingRoute } from './pricing.ts'
 export const imagePromptLimit = 8000
 const standardSizes = { '1:1': '1024x1024', '3:2': '1536x1024', '2:3': '1024x1536' } as const
 const commonRatios = ['1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3', '4:5', '5:4', '21:9']
+const gptRatios = [...commonRatios.filter(ratio => ratio !== '21:9'), '21:9', '3:1', '1:3']
+
+function gptHighResolution(route: PricingRoute) {
+  return route.imageWire === 'openai-image' && route.model.startsWith('gpt-image-') && /4k/i.test(route.group)
+}
 
 export function imageRules(route: PricingRoute) {
   if (!route.imageWire) return undefined
@@ -15,14 +20,20 @@ export function imageRules(route: PricingRoute) {
     return { ...common, promptStyle: 'Comma-separated visual tags', negativePrompt: true,
       sizes: ['1K', '0.75K', '0.5K'], aspectRatios: ['1:1', '3:2', '2:3', '4:3', '3:4'], defaultSize: '1K' }
   }
-  if (route.imageWire === 'gemini-image' && /^gemini-(?:3-pro|3\.1-flash)-image(?:-preview)?$/.test(route.model)) {
+  if ((route.imageWire === 'gemini-image' || route.imageWire === 'gemini-chat-image')
+    && /^gemini-(?:3-pro|3\.1-flash)-image(?:-preview)?$/.test(route.model)) {
     const flash = route.model.startsWith('gemini-3.1-flash-')
     return { ...common, sizes: flash ? ['1K', '2K', '4K', '512'] : ['1K', '2K', '4K'],
-      aspectRatios: flash ? [...commonRatios, '1:4', '4:1', '1:8', '8:1'] : commonRatios, defaultSize: '1K' }
+      aspectRatios: flash ? [...commonRatios, '1:4', '4:1', '1:8', '8:1'] : commonRatios, defaultSize: '1K',
+      ...(route.imageWire === 'gemini-chat-image' && { geometry: 'Requested; the compatible upstream may choose its own canvas.' }) }
   }
   if (route.model.startsWith('gpt-image-') && route.group === 'GPT-image2.5-0.12￥/张') {
     return { ...common, sizes: Object.values(standardSizes), aspectRatios: Object.keys(standardSizes),
       sizeByAspectRatio: standardSizes, defaultSize: standardSizes['1:1'] }
+  }
+  if (gptHighResolution(route)) {
+    return { ...common, sizes: ['4K', '2K', '1K', 'auto'], defaultSize: '4K',
+      aspectRatios: gptRatios, defaultAspectRatio: '1:1' }
   }
   if (route.imageWire === 'openai-image' && /4k/i.test(route.group)) {
     return { ...common, sizes: ['4K'], defaultSize: '4K' }
@@ -51,14 +62,31 @@ export function imageSettings(route: PricingRoute, options: ImageOptions) {
     if (options.size && size !== options.size) throw new Error('所选宽高比和尺寸不匹配，请查看 guga_catalog。')
     return { size, ratio, canvas: true }
   }
+  if (gptHighResolution(route)) {
+    const target = options.size ?? '4K'
+    const ratio = options.aspect_ratio ?? '1:1'
+    const pixels = target === '4K' ? 3840 * 2160 : target === '2K' ? 2048 ** 2 : 1024 ** 2
+    const size = dimensions(pixels, ratio, 16, 3840).join('x')
+    return { size, ratio }
+  }
   return { size: options.size ?? ('defaultSize' in rules ? rules.defaultSize : undefined),
     ratio: options.aspect_ratio ?? (aspectRatios ? '1:1' : undefined) }
 }
 
 export function novelDimensions(size = '1K', ratio = '1:1') {
   const edge = size === '0.5K' ? 512 : size === '0.75K' ? 768 : 1024
+  return dimensions(edge ** 2, ratio, 64, 2048)
+}
+
+function dimensions(pixels: number, ratio: string, step: number, limit: number) {
   const [w, h] = ratio.split(':').map(Number) as [number, number]
-  const step = 64
-  const multiple = Math.floor(edge / Math.sqrt(w * h) / step) * step
-  return [w * multiple, h * multiple]
+  const divisor = gcd(w, h)
+  const width = w / divisor
+  const height = h / divisor
+  const multiple = Math.floor(Math.min(Math.sqrt(pixels / (width * height)), limit / Math.max(width, height)) / step) * step
+  return [width * multiple, height * multiple]
+}
+
+function gcd(a: number, b: number): number {
+  return b ? gcd(b, a % b) : a
 }

@@ -2,15 +2,16 @@ import { createHash, randomInt, randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { Context } from '@deepseek-ai/cordis'
 import type { AttachmentStore } from '@deepseek-ai/dsh-attachment'
-import type { ImageAttachmentRef, ImageMediaType } from '@deepseek-ai/dsh-attachment/types'
+import type { FileAttachmentRef, ImageAttachmentRef, ImageMediaType } from '@deepseek-ai/dsh-attachment/types'
 import { attributionHeaders } from '@deepseek-ai/dsh-llm'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { array, GatewayError, object, str, type Fetch } from './gateway.ts'
+import { downloadImage, imageURL, maxImageBytes } from './image-download.ts'
 import { imagePromptLimit, imageSettings, novelDimensions, type ImageOptions } from './image-rules.ts'
 import { groupHeaders, type PricingRoute } from './pricing.ts'
 
 const deadline = 8 * 60_000
-const maxResponseBytes = 64 * 1024 * 1024
+const maxResponseBytes = Math.ceil(maxImageBytes / 3) * 4 + 2 * 1024 * 1024
 const formats = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif' }
 
 function imageRequest(route: PricingRoute, prompt: string, options: ImageOptions) {
@@ -21,6 +22,13 @@ function imageRequest(route: PricingRoute, prompt: string, options: ImageOptions
       body: { contents: [{ role: 'user', parts: [{ text: prompt }] }],
         generationConfig: { responseModalities: ['IMAGE'],
           ...(size && { imageConfig: { imageSize: size, aspectRatio: ratio } }) } } }
+  }
+  if (route.imageWire === 'gemini-chat-image') {
+    const canvas = size && ratio ? '\n\nImage canvas: ' + size + ', aspect ratio ' + ratio + '.' : ''
+    return { path: '/v1/chat/completions',
+      body: { model, stream: false, modalities: ['image', 'text'],
+        messages: [{ role: 'user', content: 'Generate one image.\n\n' + prompt + canvas }],
+        ...(size && { image_config: { image_size: size, aspect_ratio: ratio } }) } }
   }
   if (route.imageWire === 'novelai-image') {
     const drawing = { prompt, negative_prompt: options.negative_prompt?.trim() ?? '', size: novelDimensions(size, ratio),
@@ -34,10 +42,10 @@ function imageRequest(route: PricingRoute, prompt: string, options: ImageOptions
     prompt += '\n\nCanvas requirement: exactly ' + width + ' pixels wide by ' + height + ' pixels high; aspect ratio ' + ratio + '.'
   }
   return { path: '/v1/images/generations',
-    body: { model, prompt, n: 1, ...(size && { size }), ...(model.startsWith('gpt-image-') && { response_format: 'url' }) } }
+    body: { model, prompt, n: 1, ...(size && { size }), ...(model.startsWith('gpt-image-') && { response_format: 'b64_json' }) } }
 }
 
-async function boundedJSON(response: Response) {
+async function readResponse(response: Response, limit: number) {
   const reader = response.body?.getReader()
   if (!reader) throw new GatewayError(502, '咕嘎未返回生图结果')
   const chunks: Uint8Array[] = []
@@ -47,45 +55,85 @@ async function boundedJSON(response: Response) {
       const { done, value } = await reader.read()
       if (done) break
       bytes += value.byteLength
-      if (bytes > maxResponseBytes) throw new GatewayError(502, '生图响应超出大小限制')
+      if (bytes > limit) throw new GatewayError(502, '生图响应超出大小限制')
       chunks.push(value)
     }
-    return object(JSON.parse(Buffer.concat(chunks).toString('utf8')))
+    return Buffer.concat(chunks, bytes)
   } finally {
     await reader.cancel().catch(() => {})
     reader.releaseLock()
   }
 }
 
-function imageData(body: Record<string, unknown>) {
-  const image = object(array(body.data)[0])
-  const candidate = object(array(body.candidates)[0])
-  const parts = array(object(candidate.content).parts)
-  const inline = parts.map(part => object(object(part).inlineData ?? object(part).inline_data)).find(part => !!part.data)
-  const message = str(object(object(array(body.choices)[0]).message).content)
-  const markdown = /!\[[^\]]*\]\((data:image\/[a-z]+;base64,[A-Za-z0-9+/=]+|https:\/\/[^\s)]+)\)/i.exec(message)?.[1]
-  const url = str(image.url) || markdown || ''
-  const encoded = /^data:image\/[a-z]+;base64,([A-Za-z0-9+/=]+)$/i.exec(url)?.[1]
-  return { base64: str(image.b64_json) || str(inline?.data) || encoded, url }
+type ImageSource = { base64?: string; url?: string }
+
+function* markdownImages(value: unknown): Generator<ImageSource> {
+  const links = str(value).matchAll(/!\[[^\]\r\n]{0,1024}\]\(<?(data:image\/[a-z]+;base64,[A-Za-z0-9+/=]+|https:\/\/[^\s)>]+)>?\)/gi)
+  for (const [, url] of links) yield { url }
 }
 
-function mediaType(bytes: Buffer): ImageMediaType {
+function* imageSources(body: Record<string, unknown>): Generator<ImageSource> {
+  for (const entry of array(body.data).map(object)) {
+    yield { base64: str(entry.b64_json), url: str(entry.url) }
+  }
+  for (const candidate of array(body.candidates).map(object)) {
+    for (const part of array(object(candidate.content).parts).map(object)) {
+      if (part.thought === true) continue
+      const inline = object(part.inlineData ?? part.inline_data)
+      const file = object(part.fileData ?? part.file_data)
+      yield { base64: str(inline.data), url: str(file.fileUri ?? file.file_uri) }
+      yield* markdownImages(part.text)
+    }
+  }
+  for (const choice of array(body.choices).map(object)) {
+    const message = object(choice.message)
+    for (const part of [...array(message.content), ...array(message.images)].map(object)) {
+      const image = object(part.image_url)
+      yield { url: str(image.url ?? part.image_url ?? part.url) }
+      yield* markdownImages(part.text)
+    }
+    yield* markdownImages(message.content)
+  }
+}
+
+function mediaType(bytes: Buffer): ImageMediaType | undefined {
   if (bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))) return 'image/png'
   if (bytes[0] === 0xff && bytes[1] === 0xd8) return 'image/jpeg'
   if (bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP') return 'image/webp'
   if (/^GIF8[79]a$/.test(bytes.toString('ascii', 0, 6))) return 'image/gif'
-  throw new GatewayError(502, '咕嘎返回的内容不是可显示的图片')
+}
+
+type ImageStore = Pick<AttachmentStore, 'saveImage' | 'saveFile'>
+
+async function storeImage(bytes: Buffer, attachments: ImageStore, signal: AbortSignal) {
+  signal.throwIfAborted()
+  const type = mediaType(bytes)
+  if (!type || bytes.length > maxImageBytes) throw new GatewayError(502, '咕嘎返回的图片格式或大小不受支持')
+  const name = 'guga-image.' + formats[type]
+  const attachment = await attachments.saveImage({ data: bytes, mediaType: type, name }).catch(() => undefined)
+  signal.throwIfAborted()
+  if (attachment && !attachment.originalDimensions && attachment.bytes === bytes.length && attachment.mediaType === type) {
+    return { attachment }
+  }
+  try {
+    const original = await attachments.saveFile({ data: bytes, name: 'original-' + name })
+    return { attachment, original, message: attachment ? undefined : 'DSH 无法生成预览，原图已附上。' }
+  } catch (error) {
+    if (!attachment) throw error
+    return { attachment, message: '预览已保存，原图文件未能保存。' }
+  }
 }
 
 export async function generateImage(
   fetcher: Fetch, baseURL: string, key: string, routes: readonly PricingRoute[],
-  attachments: Pick<AttachmentStore, 'saveImage'>, id: string, prompt: string, signal: AbortSignal,
+  attachments: ImageStore, id: string, prompt: string, signal: AbortSignal,
   options: ImageOptions = {}, onResponse?: (requestId: string) => void,
+  getImage: typeof downloadImage = downloadImage,
 ) {
   const route = routes.find(route => route.id === id && route.imageWire && route.groupRef && route.groupRef !== 'auto')
   if (!route) throw new Error('该生图路由不可用，请用 guga_catalog 查询当前账号的生图模型和分组。')
   if (!prompt.trim() || prompt.length > imagePromptLimit) throw new Error('生图提示词须为 1 至 8000 字符。')
-  const { path, body } = imageRequest(route, prompt.trim(), options)
+  const { path, body: requestBody } = imageRequest(route, prompt.trim(), options)
   const response = await fetcher(baseURL + path, {
     method: 'POST', redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(deadline)]),
     headers: {
@@ -93,7 +141,7 @@ export async function generateImage(
       'content-type': 'application/json', accept: 'application/json',
       ...(route.imageWire === 'gemini-image' && { 'x-goog-api-key': key }),
     },
-    body: JSON.stringify(body),
+    body: JSON.stringify(requestBody),
   }).catch(error => {
     if (signal.aborted) throw error
     throw new GatewayError(502, '咕嘎生图响应中断。请先查看站内用量记录，再决定是否重试。')
@@ -104,20 +152,37 @@ export async function generateImage(
     await response.body?.cancel().catch(() => {})
     throw new GatewayError(response.status, `咕嘎生图失败（HTTP ${response.status}）。请检查该分组的可用性或余额。`)
   }
-  const result = imageData(await boundedJSON(response))
-  signal.throwIfAborted()
-  if (result.base64) {
-    const bytes = Buffer.from(result.base64, 'base64')
-    const type = mediaType(bytes)
-    const attachment = await attachments.saveImage({ data: bytes, mediaType: type, name: 'guga-image.' + formats[type] })
-    return { model: route.model, group: route.group, attachment, requestId }
+  const result = { model: route.model, group: route.group, requestId }
+  const binary = /^image\//i.test(response.headers.get('content-type') ?? '')
+  const body = await readResponse(response, binary ? maxImageBytes : maxResponseBytes)
+  if (binary || mediaType(body)) {
+    return { ...result, ...await storeImage(body, attachments, signal) }
   }
-  if (result.url) {
-    let link: URL | undefined
-    try { link = new URL(result.url) } catch { /* Reject unrecognized links. */ }
-    if (link?.protocol === 'https:' && !link.username && !link.password && link.href.length <= 8192) {
-      return { model: route.model, group: route.group, url: link.href, requestId }
+  let payload: Record<string, unknown>
+  try { payload = object(JSON.parse(body.toString('utf8'))) }
+  catch { throw new GatewayError(502, '咕嘎返回了无法读取的生图响应') }
+  let deliveryFailed = false
+  const downloadSignal = AbortSignal.any([signal, AbortSignal.timeout(45_000)])
+  for (const source of imageSources(payload)) {
+    const dataURL = /^data:image\/[a-z]+;base64,([A-Za-z0-9+/=]+)$/i.exec(source.url ?? '')
+    const encoded = source.base64 || dataURL?.[1]
+    if (encoded) {
+      try {
+        return { ...result, ...await storeImage(Buffer.from(encoded, 'base64'), attachments, signal) }
+      } catch { deliveryFailed = true }
     }
+    const url = imageURL(source.url ?? '')
+    if (url) {
+      try {
+        return { ...result, ...await storeImage(await getImage(url, downloadSignal), attachments, signal) }
+      } catch { deliveryFailed = true }
+    }
+    signal.throwIfAborted()
+  }
+  if (deliveryFailed) throw new GatewayError(502, '咕嘎返回了图片，但下载或保存失败。请先查看站内用量记录。')
+  if (str(object(payload.promptFeedback).blockReason) || array(payload.candidates).some(item =>
+    ['SAFETY', 'IMAGE_SAFETY', 'PROHIBITED_CONTENT'].includes(str(object(item).finishReason)))) {
+    throw new GatewayError(422, '模型未提供图片，请检查提示词是否符合该模型的内容要求。')
   }
   throw new GatewayError(502, '咕嘎未返回可显示的图片。请先查看站内用量记录。')
 }
@@ -130,7 +195,7 @@ type JobReceipt = {
   requestId?: string
   usageLogs: string
   attachment?: ImageAttachmentRef
-  url?: string
+  original?: FileAttachmentRef
   message?: string
 }
 
@@ -155,11 +220,12 @@ export function registerImageTool(ctx: Context, baseURL: string, key: () => Prom
         '咕嘎 · ' + state + ' · ' + receipt.group + ' / ' + receipt.model,
         '任务 ID ' + receipt.jobId,
         receipt.requestId && '请求 ID ' + receipt.requestId,
-        receipt.message, receipt.url, '查看调用记录 ' + receipt.usageLogs,
+        receipt.message, '查看调用记录 ' + receipt.usageLogs,
       ].filter(Boolean).join('\n')
       return [
         { type: 'text' as const, text: label },
         ...(receipt.attachment ? [{ type: 'image' as const, attachment: receipt.attachment }] : []),
+        ...(receipt.original ? [{ type: 'file' as const, attachment: receipt.original }] : []),
       ]
     },
   }
