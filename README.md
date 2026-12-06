@@ -8,6 +8,16 @@
 
 每个任务回执带有用量记录链接，收到站点响应后还会显示站点请求 ID。任务状态保留在本次 DSH 运行中，重启后可在站内核账。
 
+要使用参考图，在 DSH 消息中上传图片，再指定模型和修改要求。AI 可以通过 `guga_image_references` 查找当前会话已上传的图片。参考图仅在明确指定后随生图请求提交，支持 PNG、JPEG 和 WebP。
+
+| 咕嘎模型 | 文生图接口 | 参考图接口 |
+| --- | --- | --- |
+| GPT Image 2、2.5、2.6 | `/v1/images/generations` | `/v1/images/edits`，路由上限见模型目录 |
+| Gemini 3 Pro Image、3.1 Flash Image | 兼容线路用 `/v1/chat/completions`，原生线路用 `generateContent` | 对应线路使用同一接口，路由上限见模型目录 |
+| NovelAI 4.5、5 | `/v1/chat/completions` 的绘图请求 | 当前咕嘎绘图接口仅支持文本 |
+
+`guga_catalog` 按分组列出插件实际使用的生图和编辑接口，以及可用分辨率和参数。兼容线路的上游可能自行决定输出画布。
+
 在咕嘎「使用日志 → 通用日志」按令牌名称 `DSH-Guga` 查看插件调用，或按回执里的请求 ID 定位单笔。等待超时或图片未送达时，先看状态和扣费记录，再决定是否重新生成。
 
 要让 AI 用另一个分组的模型作为子代理，在「插件 → 官方 → 子代理」启用模型选择，勾选允许委派的咕嘎模型，然后新建会话。主会话可以用 0.8x 分组，同时请 AI 用获准的 0.08x 分组模型处理一项子任务。委派沿用 DSH 原生的会话授权。
@@ -23,13 +33,13 @@
 发布包地址
 
 ```text
-https://github.com/arflerfoxmoon-png/dsh-guga-plugin/releases/download/v0.3.0/dsh-guga-plugin-0.3.0.tgz
+https://github.com/arflerfoxmoon-png/dsh-guga-plugin/releases/download/v0.3.1/dsh-guga-plugin-0.3.1.tgz
 ```
 
 DSH Web 用户可以在终端安装同一发布包。
 
 ```powershell
-dsh plugin --profile web add https://github.com/arflerfoxmoon-png/dsh-guga-plugin/releases/download/v0.3.0/dsh-guga-plugin-0.3.0.tgz
+dsh plugin --profile web add https://github.com/arflerfoxmoon-png/dsh-guga-plugin/releases/download/v0.3.1/dsh-guga-plugin-0.3.1.tgz
 dsh web
 ```
 
@@ -40,7 +50,7 @@ dsh web
 pnpm install --frozen-lockfile
 pnpm run build
 npm pack
-dsh plugin --profile web add (Resolve-Path ./dsh-guga-plugin-0.3.0.tgz).Path
+dsh plugin --profile web add (Resolve-Path ./dsh-guga-plugin-0.3.1.tgz).Path
 dsh web
 ```
 

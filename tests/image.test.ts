@@ -78,3 +78,47 @@ it('accepts only HTTPS public image targets', () => {
   expect(isPublicImageAddress('8.8.8.8')).toBe(true)
   expect(imageURL('https://cdn.example/a?signature=abc')?.search).toBe('?signature=abc')
 })
+
+it.each([
+  ['GPT standard', routes.find(route => route.model === 'gpt-image-2.6-flare' && route.group === groups[0])!, false],
+  ['GPT 4K', routes.find(route => route.model === 'gpt-image-2' && route.group === groups[1])!, false],
+  ['Gemini OpenAI', routes.find(route => route.model === 'gemini-3.1-flash-image')!, false],
+  ['Gemini native', { ...routes.find(route => route.model === 'gemini-3.1-flash-image')!, imageWire: 'gemini-image' as const }, true],
+] as const)('%s sends reference attachments on its edit endpoint', async (_name, route, native) => {
+  const fetcher = vi.fn<typeof fetch>(async (input, init) => {
+    if (route.imageWire === 'openai-image') {
+      expect(input).toBe(baseURL + '/v1/images/edits')
+      expect(new Headers(init?.headers).get('content-type')).toBeNull()
+      const body = init?.body as FormData
+      expect(body.get('model')).toBe(route.model)
+      expect(body.get('response_format')).toBe('b64_json')
+      expect(body.getAll('image[]')).toHaveLength(2)
+      expect((body.get('image[]') as File).type).toBe('image/png')
+      expect(Buffer.from(await (body.get('image[]') as File).arrayBuffer())).toEqual(bytes)
+    } else {
+      const body = JSON.parse(String(init?.body))
+      if (native) {
+        expect(input).toBe(baseURL + '/v1beta/models/' + route.model + ':generateContent')
+        expect(body.contents[0].parts[1]).toEqual({ inlineData: { data: png, mimeType: 'image/png' } })
+      } else {
+        expect(input).toBe(baseURL + '/v1/chat/completions')
+        expect(body.messages[0].content[1]).toEqual({ type: 'image_url', image_url: { url: 'data:image/png;base64,' + png } })
+      }
+    }
+    return Response.json({ data: [{ b64_json: png }] })
+  })
+  const attachments = { saveImage: vi.fn(async () => ({ mediaType: 'image/png', bytes: bytes.length }) as never), saveFile: vi.fn() }
+  const ref = { data: bytes, mediaType: 'image/png' } as const
+  await expect(generateImage(fetcher, baseURL, 'fixture', [route], attachments, route.id, 'Change the background',
+    new AbortController().signal, {}, undefined, undefined, [ref, ref])).resolves.toMatchObject({ attachment: { bytes: bytes.length } })
+  expect(fetcher).toHaveBeenCalledOnce()
+})
+
+it('rejects a reference on the NovelAI drawing route without sending a paid request', async () => {
+  const route = routes.find(route => route.model === 'nai-diffusion-5-full')!
+  const fetcher = vi.fn<typeof fetch>()
+  await expect(generateImage(fetcher, baseURL, 'fixture', [route], { saveImage: vi.fn(), saveFile: vi.fn() },
+    route.id, 'test', new AbortController().signal, {}, undefined, undefined, [{ data: bytes, mediaType: 'image/png' }]))
+    .rejects.toThrow('不支持')
+  expect(fetcher).not.toHaveBeenCalled()
+})

@@ -1,6 +1,7 @@
 import type { PricingRoute } from './pricing.ts'
 
 export const imagePromptLimit = 8000
+export const referenceMaxBytes = 2 * 1024 * 1024
 const standardSizes = { '1:1': '1024x1024', '3:2': '1536x1024', '2:3': '1024x1536' } as const
 const commonRatios = ['1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3', '4:5', '5:4', '21:9']
 const gptRatios = [...commonRatios.filter(ratio => ratio !== '21:9'), '21:9', '3:1', '1:3']
@@ -9,12 +10,24 @@ function gptHighResolution(route: PricingRoute) {
   return route.imageWire === 'openai-image' && route.model.startsWith('gpt-image-') && /4k/i.test(route.group)
 }
 
+export function imageReferenceLimit(route: PricingRoute) {
+  if (route.imageWire === 'openai-image' && /^gpt-image-2(?:$|\.[56]-(?:flare|sunburst)$)/.test(route.model)) return 10
+  if ((route.imageWire === 'gemini-image' || route.imageWire === 'gemini-chat-image')
+    && /^gemini-(?:3-pro|3\.1-flash)-image(?:-preview)?$/.test(route.model)) return 6
+  return 0
+}
+
 export function imageRules(route: PricingRoute) {
   if (!route.imageWire) return undefined
+  const maxReferences = imageReferenceLimit(route)
+  const primary = route.imageWire === 'openai-image' ? '/v1/images/generations'
+    : route.imageWire === 'gemini-image' ? '/v1beta/models/{model}:generateContent' : '/v1/chat/completions'
   const common = {
     tool: 'guga_generate_image', statusTool: 'guga_image_status', protocol: route.imageWire,
-    count: 1, promptMaxCharacters: imagePromptLimit, input: 'text', funding: 'wallet',
-    referenceImages: false, editing: false,
+    count: 1, promptMaxCharacters: imagePromptLimit, input: maxReferences ? ['text', 'image'] : ['text'], funding: 'wallet',
+    referenceImages: maxReferences > 0, editing: maxReferences > 0, maxReferences,
+    referenceTool: maxReferences ? 'guga_image_references' : undefined,
+    endpoints: { generate: primary, edit: !maxReferences ? undefined : route.imageWire === 'openai-image' ? '/v1/images/edits' : primary },
   } as const
   if (route.imageWire === 'novelai-image') {
     return { ...common, promptStyle: 'Comma-separated visual tags', negativePrompt: true,

@@ -3,31 +3,40 @@ import { setTimeout as delay } from 'node:timers/promises'
 import type { Context } from '@deepseek-ai/cordis'
 import type { AttachmentStore } from '@deepseek-ai/dsh-attachment'
 import type { FileAttachmentRef, ImageAttachmentRef, ImageMediaType } from '@deepseek-ai/dsh-attachment/types'
-import { attributionHeaders } from '@deepseek-ai/dsh-llm'
+import { attributionHeaders, type Message } from '@deepseek-ai/dsh-llm'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { array, GatewayError, object, str, type Fetch } from './gateway.ts'
 import { downloadImage, imageURL, maxImageBytes } from './image-download.ts'
-import { imagePromptLimit, imageSettings, novelDimensions, type ImageOptions } from './image-rules.ts'
+import { imagePromptLimit, imageReferenceLimit, imageSettings, novelDimensions, referenceMaxBytes, type ImageOptions } from './image-rules.ts'
 import { groupHeaders, type PricingRoute } from './pricing.ts'
 
 const deadline = 8 * 60_000
 const maxResponseBytes = Math.ceil(maxImageBytes / 3) * 4 + 2 * 1024 * 1024
 const formats = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif' }
 
-function imageRequest(route: PricingRoute, prompt: string, options: ImageOptions) {
+type ReferenceImage = { data: Uint8Array; mediaType: 'image/png' | 'image/jpeg' | 'image/webp' }
+
+function imageRequest(route: PricingRoute, prompt: string, options: ImageOptions, references: readonly ReferenceImage[]) {
   const { model } = route
   const { size, ratio, canvas } = imageSettings(route, options)
+  const encode = (image: ReferenceImage) => Buffer.from(image.data).toString('base64')
   if (route.imageWire === 'gemini-image') {
+    const parts = [{ text: prompt }, ...references.map(image =>
+      ({ inlineData: { data: encode(image), mimeType: image.mediaType } }))]
     return { path: '/v1beta/models/' + encodeURIComponent(model.replace(/^models\//, '')) + ':generateContent',
-      body: { contents: [{ role: 'user', parts: [{ text: prompt }] }],
+      body: { contents: [{ role: 'user', parts }],
         generationConfig: { responseModalities: ['IMAGE'],
           ...(size && { imageConfig: { imageSize: size, aspectRatio: ratio } }) } } }
   }
   if (route.imageWire === 'gemini-chat-image') {
     const canvas = size && ratio ? '\n\nImage canvas: ' + size + ', aspect ratio ' + ratio + '.' : ''
+    const text = (references.length ? 'Generate one image using the supplied reference images.' : 'Generate one image.') + '\n\n' + prompt + canvas
+    const content = references.length ? [{ type: 'text', text }, ...references.map(image => ({
+      type: 'image_url', image_url: { url: 'data:' + image.mediaType + ';base64,' + encode(image) },
+    }))] : text
     return { path: '/v1/chat/completions',
       body: { model, stream: false, modalities: ['image', 'text'],
-        messages: [{ role: 'user', content: 'Generate one image.\n\n' + prompt + canvas }],
+        messages: [{ role: 'user', content }],
         ...(size && { image_config: { image_size: size, aspect_ratio: ratio } }) } }
   }
   if (route.imageWire === 'novelai-image') {
@@ -40,6 +49,19 @@ function imageRequest(route: PricingRoute, prompt: string, options: ImageOptions
   if (canvas && size) {
     const [width, height] = size.split('x')
     prompt += '\n\nCanvas requirement: exactly ' + width + ' pixels wide by ' + height + ' pixels high; aspect ratio ' + ratio + '.'
+  }
+  if (references.length) {
+    const body = new FormData()
+    body.set('model', model)
+    body.set('prompt', prompt)
+    body.set('n', '1')
+    if (size) body.set('size', size)
+    body.set('response_format', 'b64_json')
+    const field = references.length === 1 ? 'image' : 'image[]'
+    for (const [index, image] of references.entries()) {
+      body.append(field, new Blob([new Uint8Array(image.data)], { type: image.mediaType }), 'reference-' + (index + 1) + '.' + formats[image.mediaType])
+    }
+    return { path: '/v1/images/edits', body }
   }
   return { path: '/v1/images/generations',
     body: { model, prompt, n: 1, ...(size && { size }), ...(model.startsWith('gpt-image-') && { response_format: 'b64_json' }) } }
@@ -129,19 +151,22 @@ export async function generateImage(
   attachments: ImageStore, id: string, prompt: string, signal: AbortSignal,
   options: ImageOptions = {}, onResponse?: (requestId: string) => void,
   getImage: typeof downloadImage = downloadImage,
+  references: readonly ReferenceImage[] = [],
 ) {
   const route = routes.find(route => route.id === id && route.imageWire && route.groupRef && route.groupRef !== 'auto')
   if (!route) throw new Error('该生图路由不可用，请用 guga_catalog 查询当前账号的生图模型和分组。')
   if (!prompt.trim() || prompt.length > imagePromptLimit) throw new Error('生图提示词须为 1 至 8000 字符。')
-  const { path, body: requestBody } = imageRequest(route, prompt.trim(), options)
+  if (references.length > imageReferenceLimit(route)) throw new Error('该分组不支持这些参考图，请查看 guga_catalog。')
+  const { path, body: requestBody } = imageRequest(route, prompt.trim(), options, references)
+  const multipart = requestBody instanceof FormData
   const response = await fetcher(baseURL + path, {
     method: 'POST', redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(deadline)]),
     headers: {
       ...attributionHeaders(), ...groupHeaders(route.groupRef), authorization: 'Bearer ' + key,
-      'content-type': 'application/json', accept: 'application/json',
+      ...(!multipart && { 'content-type': 'application/json' }), accept: 'application/json',
       ...(route.imageWire === 'gemini-image' && { 'x-goog-api-key': key }),
     },
-    body: JSON.stringify(requestBody),
+    body: multipart ? requestBody : JSON.stringify(requestBody),
   }).catch(error => {
     if (signal.aborted) throw error
     throw new GatewayError(502, '咕嘎生图响应中断。请先查看站内用量记录，再决定是否重试。')
@@ -199,6 +224,31 @@ type JobReceipt = {
   message?: string
 }
 
+function messageImages(message?: Message) {
+  return message?.content.flatMap(block => block.type === 'image' ? [block.attachment] : []) ?? []
+}
+
+function userImages(messages: Message[]) {
+  return messages.filter(message => message.role === 'user')
+}
+
+async function readReference(attachments: AttachmentStore, ref: ImageAttachmentRef, signal: AbortSignal): Promise<ReferenceImage> {
+  const scale = Math.min(1, 2048 / Math.max(ref.width, ref.height))
+  const image = await attachments.readImageRequest(ref, {
+    width: Math.max(1, Math.round(ref.width * scale)),
+    height: Math.max(1, Math.round(ref.height * scale)),
+    maxBytes: referenceMaxBytes,
+  }, signal).catch(() => {
+    signal.throwIfAborted()
+    throw new Error('无法读取参考图，请重新上传 PNG、JPEG 或 WebP 图片。')
+  })
+  const { data, mediaType } = image
+  if (data.byteLength > referenceMaxBytes || (mediaType !== 'image/png' && mediaType !== 'image/jpeg' && mediaType !== 'image/webp')) {
+    throw new Error('参考图需为 PNG、JPEG 或 WebP，处理后每张不超过 2 MiB。')
+  }
+  return { data, mediaType }
+}
+
 export function registerImageTool(ctx: Context, baseURL: string, key: () => Promise<string | undefined>,
   catalog: (key: string) => Promise<PricingRoute[]>, connected: () => boolean) {
   const lifetime = new AbortController()
@@ -230,9 +280,34 @@ export function registerImageTool(ctx: Context, baseURL: string, key: () => Prom
     },
   }
   ctx.tools.register(defineTool({
+    name: 'guga_image_references',
+    description: 'List image attachments uploaded by the user in this DSH session. Read-only and free. Use their IDs '
+      + 'in guga_generate_image only when the user asked to use those images. No URLs, file paths, or external uploads.',
+    parameters: {},
+    output: {
+      schema: { type: 'string' },
+      render: (_args, value) => [{ type: 'text', text: value }],
+    },
+    isConcurrencySafe: () => true,
+    async execute(_args, { agent }) {
+      const messages = userImages(agent?.session.deriveMessages() ?? [])
+      const latest = new Set(messageImages(messages.at(-1)).map(ref => ref.attachmentId))
+      const refs = new Map<string, ImageAttachmentRef>()
+      for (const message of messages.toReversed()) {
+        for (const ref of messageImages(message)) if (!refs.has(ref.attachmentId)) refs.set(ref.attachmentId, ref)
+        if (refs.size >= 30) break
+      }
+      return JSON.stringify({ images: [...refs.values()].slice(0, 30).map(ref => ({
+        id: ref.attachmentId, name: ref.name, width: ref.width, height: ref.height, latest: latest.has(ref.attachmentId),
+      })) })
+    },
+  }), { when: connected })
+  ctx.tools.register(defineTool({
     name: 'guga_generate_image',
     description: 'Submit one paid text-to-image request with the connected Guga account. First query guga_catalog with '
-      + 'kind="image" and follow the image rules for the exact route (group and model). Call this once, then call '
+      + 'kind="image" and follow the image rules for the exact route (group and model). For reference images or edits, '
+      + 'use reference_image_ids from guga_image_references, or use_latest_uploads for images on the latest user message. '
+      + 'Only include reference images the user asked to use. Call this once, then call '
       + 'guga_image_status in a separate tool call using jobId. If submission times out, call guga_image_status without '
       + 'job_id to find the latest job. For timeout, incomplete delivery or large response, check the usage logs and '
       + 'share the receipt. Never resubmit or use raw HTTP/code to work around a failed delivery without fresh user approval.',
@@ -242,11 +317,13 @@ export function registerImageTool(ctx: Context, baseURL: string, key: () => Prom
       size: { type: 'string', description: 'Output size from the route’s image rules. Omit for the route default.' },
       aspect_ratio: { type: 'string', description: 'Width:height from the route’s image rules.' },
       negative_prompt: { type: 'string', description: 'Optional negative prompt, only for NovelAI.' },
+      reference_image_ids: { type: 'array', items: { type: 'string' }, description: 'Ordered image IDs from guga_image_references.' },
+      use_latest_uploads: { type: 'boolean', description: 'Use the images attached to the latest user message in order.' },
       new_generation: { type: 'boolean', description: 'True only if the user explicitly requested a fresh paid generation with the same parameters.' },
     },
     timeoutMs: 30_000,
     output,
-    async execute({ route, prompt, size, aspect_ratio, negative_prompt, new_generation }, { signal, agent }) {
+    async execute({ route, prompt, size, aspect_ratio, negative_prompt, reference_image_ids, use_latest_uploads, new_generation }, { signal, agent }) {
       const token = await key()
       if (!token) throw new Error('请先连接咕嘎账号。')
       const routes = await catalog(token)
@@ -256,8 +333,28 @@ export function registerImageTool(ctx: Context, baseURL: string, key: () => Prom
       if (!text || text.length > imagePromptLimit) throw new Error('生图提示词须为 1 至 8000 字符。')
       const options = { size, aspect_ratio, negative_prompt }
       const settings = imageSettings(selected, options)
+      const maxReferences = imageReferenceLimit(selected)
+      let refs: ImageAttachmentRef[] = []
+      if (use_latest_uploads || reference_image_ids?.length) {
+        if (!maxReferences) throw new Error('该模型分组不支持参考图。')
+        if (use_latest_uploads && reference_image_ids?.length) throw new Error('请从最新上传图片和指定参考图中选择一种。')
+        if ((reference_image_ids?.length ?? 0) > maxReferences) throw new Error('参考图数量超过该分组限制。')
+        const messages = userImages(agent?.session.deriveMessages() ?? [])
+        if (use_latest_uploads) {
+          refs = messageImages(messages.at(-1))
+        } else {
+          const available = new Map(messages.flatMap(messageImages).map(ref => [String(ref.attachmentId), ref]))
+          refs = [...new Set(reference_image_ids)].map(id => {
+            const ref = available.get(id)
+            if (!ref) throw new Error('参考图不在当前会话的用户上传记录中。')
+            return ref
+          })
+        }
+        if (!refs.length || refs.length > maxReferences) throw new Error('请上传参考图并满足该分组的图片数量限制。')
+      }
+      const references = await Promise.all(refs.map(ref => readReference(ctx.attachments, ref, signal)))
       const owner = digest(JSON.stringify([token, agent?.session.id]))
-      const fingerprint = digest(JSON.stringify([route, text, settings, negative_prompt?.trim() ?? '']))
+      const fingerprint = digest(JSON.stringify([route, text, settings, negative_prompt?.trim() ?? '', refs.map(ref => ref.attachmentId)]))
       signal.throwIfAborted()
       lifetime.signal.throwIfAborted()
       const now = Date.now()
@@ -271,7 +368,7 @@ export function registerImageTool(ctx: Context, baseURL: string, key: () => Prom
       const done = generateImage(fetch, baseURL, token, routes, ctx.attachments, route, text, lifetime.signal, options, requestId => {
         receipt.requestId = requestId
         receipt.usageLogs = usageLogs(requestId)
-      }).then(
+      }, downloadImage, references).then(
         result => { Object.assign(receipt, result, { state: 'completed' }) },
         error => { Object.assign(receipt, { state: 'incomplete',
           message: error instanceof GatewayError ? error.message : '图片接收中断，请先查询扣费记录。' }) },
