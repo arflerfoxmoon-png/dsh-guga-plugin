@@ -13,7 +13,8 @@ export function numeric(value: unknown): number | undefined {
 export const strings = (value: unknown) => (typeof value === 'string' ? value.split(/[,，]/) : array(value)).map(str).map(x => x.trim()).filter(Boolean)
 
 export class GatewayError extends Error {
-  constructor(readonly status: number, message = `咕嘎接口请求失败（HTTP ${status}）`) { super(message) }
+  constructor(readonly status: number, message = `咕嘎接口请求失败（HTTP ${status}）`,
+    readonly retryAfterMs?: number) { super(message) }
 }
 
 export function isWebURL(url: URL) {
@@ -48,6 +49,13 @@ export async function requestJSON(
     })
   } catch {
     throw new GatewayError(502, '无法连接咕嘎接口')
+  }
+  if (response.status === 429) {
+    const retryAfter = response.headers.get('retry-after')?.trim() ?? ''
+    const delay = /^\d+$/.test(retryAfter) ? Number(retryAfter) * 1000 : Date.parse(retryAfter) - Date.now()
+    await response.body?.cancel().catch(() => {})
+    throw new GatewayError(429, '咕嘎接口请求过于频繁，请稍后重试',
+      Number.isFinite(delay) ? Math.max(0, delay) : undefined)
   }
   if (!response.ok && !options.allowError) {
     await response.body?.cancel().catch(() => {})

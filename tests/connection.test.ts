@@ -17,7 +17,7 @@ async function collect<T>(stream: AsyncIterable<T>) {
 const reply = (body: object) => Response.json(body)
 
 describe('Guga device authorization', () => {
-  it('waits through the station message envelope and mounts after storing the token', async () => {
+  it('honors an empty 429 and device polling responses before storing the token', async () => {
     let count = 0
     const fetcher = vi.fn<typeof fetch>(async input => {
       if (String(input).endsWith('/authorize')) return reply({ success: true, data: {
@@ -26,7 +26,8 @@ describe('Guga device authorization', () => {
         expires_in: 600, interval: 5,
       } })
       count++
-      if (count <= 2) return reply({ success: false, message: count === 1 ? 'authorization_pending' : 'slow_down' })
+      if (count === 1) return new Response(null, { status: 429, headers: { 'Retry-After': '12' } })
+      if (count <= 3) return reply({ success: false, message: count === 2 ? 'authorization_pending' : 'slow_down' })
       return reply({ success: true, data: { access_token: fixtureKey, user: { username: 'tester' } } })
     })
     const intervals: number[] = []
@@ -43,7 +44,7 @@ describe('Guga device authorization', () => {
     expect(pending.url).toBe(baseURL + '/dsh/device?user_code=ABCD-2345')
     expect(pending).not.toHaveProperty('code')
     await vi.waitFor(() => expect(changes).toEqual(['stored', 'mounted']))
-    expect(intervals).toEqual([5000, 5000, 7000])
+    expect(intervals).toEqual([5000, 12000, 5000, 7000])
   })
 
   it('rejects another origin or a non-authorization page', () => {

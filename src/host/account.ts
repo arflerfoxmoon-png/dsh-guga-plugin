@@ -168,18 +168,30 @@ export class Account {
     const signal = device.controller.signal
     const sleep = this.options.wait ?? wait
     try {
+      let nextDelay = device.intervalMs
       while (!signal.aborted) {
         const remaining = device.expiresAt - Date.now()
         if (remaining <= 0) throw new GatewayError(410, '设备确认码已过期')
-        await sleep(Math.min(device.intervalMs, remaining), undefined, { signal })
+        await sleep(Math.min(nextDelay, remaining), undefined, { signal })
         if (Date.now() >= device.expiresAt) throw new GatewayError(410, '设备确认码已过期')
-        const json = await requestJSON(fetcher, baseURL, '/api/dsh/device/token', {
-          body: { device_code: device.code }, signal, allowError: true,
-        })
+        nextDelay = device.intervalMs
+        let json
+        try {
+          json = await requestJSON(fetcher, baseURL, '/api/dsh/device/token', {
+            body: { device_code: device.code }, signal, allowError: true,
+          })
+        } catch (error) {
+          if (!(error instanceof GatewayError) || error.status !== 429) throw error
+          nextDelay = Math.max(device.intervalMs, error.retryAfterMs ?? 10_000)
+          if (nextDelay >= device.expiresAt - Date.now()) {
+            throw new GatewayError(429, '设备授权限流将在确认码过期后解除，请稍后重新连接')
+          }
+          continue
+        }
         const data = payload(json)
         const error = str(data.code ?? object(data.error).code ?? data.error ?? data.message ?? json.message)
         if (error === 'authorization_pending') continue
-        if (error === 'slow_down') { device.intervalMs += 2000; continue }
+        if (error === 'slow_down') { device.intervalMs += 2000; nextDelay = device.intervalMs; continue }
         if (error === 'access_denied') throw new GatewayError(403, '设备授权已拒绝')
         if (error === 'expired_token') throw new GatewayError(410, '设备确认码已过期')
         const key = str(data.access_token)

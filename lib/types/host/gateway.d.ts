@@ -6,7 +6,8 @@ export declare function numeric(value: unknown): number | undefined;
 export declare const strings: (value: unknown) => string[];
 export declare class GatewayError extends Error {
     readonly status: number;
-    constructor(status: number, message?: string);
+    readonly retryAfterMs?: number | undefined;
+    constructor(status: number, message?: string, retryAfterMs?: number | undefined);
 }
 export declare function isWebURL(url: URL): boolean;
 export declare function endpoint(input: string): string;
