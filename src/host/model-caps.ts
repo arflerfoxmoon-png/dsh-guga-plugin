@@ -27,11 +27,13 @@ export function modelCaps(name: string, tags: string[], reported?: ModelMeta, co
   const family = modelFamily(name)
   const tag = tags.join(' ').toLowerCase()
   const gemini = /^gemini-[34]/.test(family)
+  // Use the maximum window advertised by Codex for these model families.
+  const extendedGpt = /^gpt-(?:6(?:\.\d+)?|5\.6)(?:-|$)/.test(family)
   const vision = /\bvision\b/.test(tag) || gemini || /^(claude-|gpt-[56]|gpt-4o)|-vl(?:-|$)/.test(family)
   const reasoning = /\breasoning\b/.test(tag) || gemini ||
     /^(claude-.*[45]|gpt-[56]|o[134]|deepseek-(r1|v4)|glm-5|qwen3)/.test(family)
   return {
-    contextWindow: gemini || /\b1m\b/.test(tag) ? 1_048_576 : 200_000,
+    contextWindow: gemini || /\b1m\b/.test(tag) ? 1_048_576 : extendedGpt ? 872_000 : 200_000,
     input: vision ? ['text', 'image'] : ['text'],
     reasoning: reasoning ? ['low', 'medium', 'high', 'max'] : [],
     ...reported, ...configured, ...ui,
