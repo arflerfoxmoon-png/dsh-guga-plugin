@@ -66,7 +66,15 @@ export interface Wallet {
     packages: Pass[];
     subscriptions: Pass[];
 }
+export interface UpdateState {
+    current: string;
+    enabled: boolean;
+    available?: string;
+    installed?: string;
+    message?: string;
+}
 export interface Status extends EndpointState {
+    update?: UpdateState;
     connected: boolean;
     wallet?: Wallet;
     accountError?: string;

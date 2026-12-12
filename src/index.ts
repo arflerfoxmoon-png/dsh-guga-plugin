@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { Updates, type Manager } from './host/updates.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import { credentialKey } from '@deepseek-ai/dsh-credentials'
 import type {} from '@deepseek-ai/dsh-host-webserver'
@@ -28,6 +30,17 @@ export function apply(ctx: Context, config: Options): void {
   const catalog = new Catalog(baseURL, fetch)
   let registration: AdapterRegistrationHandle | undefined
   let disposed = false
+  let updates: Updates | undefined
+  ctx.inject(['profileContext', 'pluginManager'], scope => {
+    const profile = scope.get('profileContext') as { dir: string }
+    const manager = scope.get('pluginManager') as Manager
+    if (!profile?.dir || typeof manager?.installBundle !== 'function') return
+    const current = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version
+    const service = new Updates(profile.dir, current, manager)
+    updates = service
+    const stop = service.start()
+    scope.effect(() => () => { stop(); if (updates === service) updates = undefined })
+  })
 
   const account = new Account({
     baseURL, fetcher: fetch,
@@ -63,6 +76,7 @@ export function apply(ctx: Context, config: Options): void {
   async function status(): Promise<Status> {
     const key = await account.key()
     const result: Status = {
+      update: await updates?.snapshot(),
       baseURL, directEndpoint: DIRECT_ENDPOINT, directLink: false,
       customEndpoint: { enabled: false, url: '' }, antiDegrade: false,
       connected: !!key, device: account.pending, authError: account.authError,
@@ -84,7 +98,7 @@ export function apply(ctx: Context, config: Options): void {
     if (registration === undefined && key) return account.key().then(current => { if (current === key) sync(true) })
   }).catch(() => { if (!disposed) ctx.logger?.warn('Could not read the Guga credential') })
 
-  ctx.inject(['webServer', 'connection'], scope => registerRoutes(scope, account, status))
+  ctx.inject(['webServer', 'connection'], scope => registerRoutes(scope, account, status, () => updates))
   ctx.inject(['tools'], scope => registerCatalogTool(scope, async () => catalog.routes(await account.key()), () => !!registration))
   ctx.inject(['tools', 'attachments'], scope =>
     registerImageTool(scope, baseURL, () => account.key(), key => catalog.routes(key), () => !!registration))

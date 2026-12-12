@@ -22,6 +22,12 @@
 
 要让 AI 用另一个分组的模型作为子代理，在「插件 → 官方 → 子代理」启用模型选择，勾选允许委派的咕嘎模型，然后新建会话。主会话可以用 0.8x 分组，同时请 AI 用获准的 0.08x 分组模型处理一项子任务。委派沿用 DSH 原生的会话授权。
 
+## 自动更新
+
+在「设置 → 咕嘎 API」勾选「自动更新」后，插件会立即检查 GitHub 正式版，以后在 DSH 启动 30 秒后和每 12 小时检查一次。默认关闭，也可选择「检查更新」后手动安装。需要 DSH 提供插件管理服务。
+
+只下载本仓库对应版本的安装包，校验 GitHub 返回的 SHA-256 后交给 DSH 插件管理器安装。若提示重启，保存工作后重启 DSH。不会自动重启或降级。旧版用户需要先手动安装一次带有此功能的版本。
+
 ## 安装与连接
 
 使用内置 DSH 核心为 `0.2.2-rc.5` 或兼容版本的 DSH Desktop Beta，或使用 Node.js 24.9 以上运行 DSH Web。
@@ -33,13 +39,13 @@
 发布包地址
 
 ```text
-https://github.com/arflerfoxmoon-png/dsh-guga-plugin/releases/download/v0.3.4/dsh-guga-plugin-0.3.4.tgz
+https://github.com/arflerfoxmoon-png/dsh-guga-plugin/releases/download/v0.3.5/dsh-guga-plugin-0.3.5.tgz
 ```
 
 DSH Web 用户可以在终端安装同一发布包。
 
 ```powershell
-dsh plugin --profile web add https://github.com/arflerfoxmoon-png/dsh-guga-plugin/releases/download/v0.3.4/dsh-guga-plugin-0.3.4.tgz
+dsh plugin --profile web add https://github.com/arflerfoxmoon-png/dsh-guga-plugin/releases/download/v0.3.5/dsh-guga-plugin-0.3.5.tgz
 dsh web
 ```
 
@@ -50,7 +56,7 @@ dsh web
 pnpm install --frozen-lockfile
 pnpm run build
 npm pack
-dsh plugin --profile web add (Resolve-Path ./dsh-guga-plugin-0.3.4.tgz).Path
+dsh plugin --profile web add (Resolve-Path ./dsh-guga-plugin-0.3.5.tgz).Path
 dsh web
 ```
 

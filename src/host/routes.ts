@@ -3,6 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import type { Status } from '../protocol.ts'
 import type { Account } from './account.ts'
+import type { Updates } from './updates.ts'
 import { GatewayError } from './gateway.ts'
 
 type Admission = { peer: { principal: { kind: string } } } | { rejection: number }
@@ -13,8 +14,17 @@ function respond(res: ServerResponse, status: number, body: object) {
   res.end(JSON.stringify(body))
 }
 
-export function registerRoutes(ctx: Context, account: Account, status: () => Promise<Status>): void {
+export function registerRoutes(ctx: Context, account: Account, status: () => Promise<Status>, getUpdates: () => Updates | undefined): void {
+  function updater() {
+    const service = getUpdates()
+    if (!service) throw new GatewayError(503, '当前 DSH 未提供插件管理服务。')
+    return service
+  }
   const routes = {
+    checkUpdate: () => updater().run('check'),
+    installUpdate: () => updater().run('install'),
+    enableUpdates: () => updater().enable(true),
+    disableUpdates: () => updater().enable(false),
     status: undefined,
     authorize: async () => { if (await account.key()) throw new GatewayError(409, '请先断开现有连接'); await account.start() },
     cancel: async () => { account.cancel() },

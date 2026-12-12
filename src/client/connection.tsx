@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import type { Status } from '../protocol.ts'
 import { GugaSection } from './GugaSection.tsx'
 
-type Action = 'authorize' | 'cancel' | 'open' | 'logout'
+type Action = 'authorize' | 'cancel' | 'open' | 'logout' | 'checkUpdate' | 'installUpdate' | 'enableUpdates' | 'disableUpdates'
 
 async function request(action?: Action): Promise<Status> {
   const response = await fetch('/guga/' + (action ?? 'status'), {
@@ -88,6 +88,16 @@ export function GugaConnection() {
       <p>使用咕嘎账号在站点网页完成设备授权。</p>
       <div><button type="button" className="guga-primary" disabled={busy} onClick={() => void act('authorize')}>连接咕嘎账号</button></div>
     </>}
+    {status.update && !pending && <div>
+      <div className="guga-actions">
+        <label><input type="checkbox" checked={status.update.enabled} disabled={busy}
+          onChange={e => void act(e.target.checked ? 'enableUpdates' : 'disableUpdates')}/> 自动更新</label>
+        <small>v{status.update.current}</small>
+        <button type="button" disabled={busy || !!status.update.installed} onClick={() => void act('checkUpdate')}>检查更新</button>
+        {status.update.available && <button type="button" disabled={busy} onClick={() => void act('installUpdate')}>安装 v{status.update.available}</button>}
+      </div>
+      <small role="status">{status.update.message ?? '开启后将自动安装 GitHub 正式版，不会自动重启 DSH。'}</small>
+    </div>}
     {(error || status.authError || status.accountError) && <p role="alert">{error || status.authError || status.accountError}</p>}
   </div>}/>
 }
