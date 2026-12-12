@@ -150,3 +150,30 @@ it('uses the saved account and the exact image group, without advertising images
   expect(String(getImage.mock.calls[0]?.[0])).toBe('https://cdn.example/image.png')
   expect(attachments.saveImage).toHaveBeenCalledOnce()
 })
+it.each([200, 404, 429])('prefers Responses on generic GPT routes (HTTP %i)', async status => {
+  const routes = parsePricing({
+    data: [{ model_name: 'gpt-6.3-astra', enable_groups: ['default'], supported_endpoint_types: ['openai'] }],
+    group_refs: { default: '#2' },
+  }, defaultCurrency)
+  const fetcher = vi.fn<typeof fetch>(async (url, init) => {
+    const body = JSON.parse(String(init?.body))
+    expect(new Headers(init?.headers).get('x-guga-group')).toBe('#2')
+    if (url === baseURL + '/v1/responses') {
+      expect(body.input).toBeDefined()
+      if (status !== 200) return new Response('{}', { status })
+      return new Response('data: {"type":"response.output_text.delta","delta":"ok"}\n\ndata: {"type":"response.completed","response":{"status":"completed"}}\n\n', { headers: { 'content-type': 'text/event-stream' } })
+    }
+    expect(url).toBe(baseURL + '/v1/chat/completions')
+    expect(body.messages).toBeDefined()
+    return new Response('data: {"choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream' } })
+  })
+  const adapter = new GugaAdapter({
+    key: async () => fixtureKey, routes: async () => routes, endpoint: () => baseURL,
+    disabled: () => [], meta: () => ({}), antiDegrade: () => false, attachments: () => undefined, fetcher,
+  })
+  const result = collect(adapter.stream({ provider: 'guga', model: routes[0].id,
+    messages: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }] }))
+  if (status === 429) await expect(result).rejects.toThrow()
+  else expect(await result).toContainEqual(expect.objectContaining({ type: 'block-end', block: { type: 'text', text: 'ok' } }))
+  expect(fetcher).toHaveBeenCalledTimes(status === 404 ? 2 : 1)
+})

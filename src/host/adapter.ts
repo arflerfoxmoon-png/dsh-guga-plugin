@@ -104,6 +104,14 @@ export class GugaAdapter extends LlmAdapter {
     }
     try {
       const response = await postRelay(this.deps.fetcher, this.deps.endpoint() + wirePath(wire, native.model), headers, json, options.signal)
+      if (route.chatFallback && [404, 405, 501].includes(response.status) && !options.signal?.aborted) {
+        await response.body?.cancel().catch(() => {})
+        const chat = await prepare(options, 'chat', this.deps.attachments())
+        const fallback = await postRelay(this.deps.fetcher, this.deps.endpoint() + wirePath('chat', chat.model),
+          headers, JSON.stringify(serialize('chat', chat)), options.signal)
+        yield* parseStream(fallback, 'chat', chat.model, options.signal)
+        return
+      }
       yield* parseStream(response, wire, native.model, options.signal)
     } catch (error) {
       if (error instanceof LlmError || options.signal?.aborted) throw error

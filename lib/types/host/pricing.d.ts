@@ -31,6 +31,7 @@ export type RoutePricing = {
 };
 export type ImageWire = 'openai-image' | 'gemini-image' | 'gemini-chat-image' | 'novelai-image';
 export interface PricingRoute extends ModelRoute {
+    chatFallback?: boolean;
     groupRef?: string;
     pricing: RoutePricing;
     imageWire?: ImageWire;

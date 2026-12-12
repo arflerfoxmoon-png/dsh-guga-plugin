@@ -12,7 +12,7 @@ export type RoutePricing =
   | { kind: 'unavailable' }
 
 export type ImageWire = 'openai-image' | 'gemini-image' | 'gemini-chat-image' | 'novelai-image'
-export interface PricingRoute extends ModelRoute { groupRef?: string; pricing: RoutePricing; imageWire?: ImageWire }
+export interface PricingRoute extends ModelRoute { chatFallback?: boolean; groupRef?: string; pricing: RoutePricing; imageWire?: ImageWire }
 export const defaultCurrency: Currency = { quotaPerUnit: 500_000, exchangeRate: 7.3, displayType: 'CNY' }
 export const yuan = (quota: number, currency: Currency) => quota / currency.quotaPerUnit * currency.exchangeRate
 
@@ -115,6 +115,8 @@ export function parsePricing(body: unknown, currency: Currency): PricingRoute[] 
       routes.set(id, {
         id, model, group, category: auto ? '智能路由' : categories.get(group) ?? '',
         description: auto ? autoGroups.filter(g => groups.includes(g)).join(' / ') : str(descriptions[group]),
+        chatFallback: wire === 'responses' && !row.api_style && !row.wire_protocol &&
+          endpoints.some(key => ['openai', 'chat', 'chat-completions'].includes(key.toLowerCase())),
         ratio, badge, tags, meta, wire, pricing, imageWire, groupRef: auto ? 'auto' : groupRef(refs[group]),
       })
     }

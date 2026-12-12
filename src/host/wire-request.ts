@@ -22,13 +22,30 @@ function jsonObject(value: string): Json {
 export async function prepare(request: GenerateOptions, wire: Wire, attachments?: Pick<AttachmentStore, 'readImageRequest' | 'readImage'>): Promise<Options> {
   const model = splitRoute(request.model).model
   const images = new Map<string, Promise<Image>>()
+  // Keep the current user turn (including tool results) at its original quality.
+  const recent = new Set<string>()
+  const history = new Map<string, number>()
+  let current = true
+  for (let i = request.messages.length - 1; i >= 0; i--) {
+    const message = request.messages[i]
+    for (const block of message.content) {
+      if (block.type !== 'image' || block.offloaded) continue
+      const { attachmentId, bytes } = block.attachment
+      if (current) recent.add(attachmentId)
+      else if (!recent.has(attachmentId)) history.set(attachmentId, bytes)
+    }
+    if (message.role === 'user') current = false
+  }
+  const compactHistory = /^gpt-[56]/.test(modelFamily(model)) &&
+    [...history.values()].reduce((sum, bytes) => sum + bytes, 0) > 2 * 1024 * 1024
   async function picture(block: Extract<ContentBlock, { type: 'image' }>): Promise<Image> {
     if (!attachments) throw new LlmError('咕嘎缺少图片附件服务', 'UNSUPPORTED_CONTENT')
     const ref = block.attachment
-    const scale = Math.min(1, 2048 / Math.max(ref.width, ref.height))
+    const compact = compactHistory && history.has(ref.attachmentId)
+    const scale = Math.min(1, (compact ? 1280 : 2048) / Math.max(ref.width, ref.height))
     try {
       const projected = await attachments.readImageRequest(ref, {
-        width: Math.max(1, Math.round(ref.width * scale)), height: Math.max(1, Math.round(ref.height * scale)), maxBytes: 2 * 1024 * 1024,
+        width: Math.max(1, Math.round(ref.width * scale)), height: Math.max(1, Math.round(ref.height * scale)), maxBytes: compact ? 320 * 1024 : 2 * 1024 * 1024,
       }, request.signal)
       return { data: Buffer.from(projected.data).toString('base64'), mediaType: projected.mediaType }
     } catch (error) {

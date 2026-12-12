@@ -52,6 +52,8 @@ export function wireFor(model: string, declared?: unknown, supported?: unknown):
   const inferred = /^(claude|anthropic)/.test(family) ? 'anthropic'
     : /^(gemini|gemma)/.test(family) ? 'gemini'
     : /^(gpt-[56]|chatgpt|codex|o[134])/.test(family) ? 'responses' : 'chat'
+  // GUGA labels modern GPT routes as generic OpenAI even when Responses is available.
+  if (inferred === 'responses' && strings(supported).some(key => key.toLowerCase() === 'openai')) return 'responses'
   const offered = strings(supported).filter(key => Object.hasOwn(aliases, key)).map(key => aliases[key])
   return offered.length && !offered.includes(inferred) ? offered[0] : inferred
 }
