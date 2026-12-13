@@ -162,6 +162,7 @@
 }
 .guga-model-menu button:disabled { cursor: default; opacity: .6; }
 .guga-model-header button { padding: 4px 8px; font-size: 18px; }
+.guga-model-header .guga-model-refresh,
 .guga-model-header .guga-model-effort { font-size: 12px; white-space: nowrap; }
 .guga-model-search {
   box-sizing: border-box;
@@ -188,6 +189,12 @@
 .guga-model-row > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .guga-model-row small { font-size: 12px; opacity: .72; }
 .guga-model-row > small { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.guga-model-children {
+  margin-inline-start: 14px;
+  padding-inline-start: 3px;
+  border-inline-start: 1px solid color-mix(in srgb, currentColor 15%, transparent);
+}
+.guga-model-menu .guga-model-leaf { font-size: 13px; }
 .guga-model-context { display: block; }
 .guga-model-trigger:hover, .guga-model-menu button:hover:not(:disabled) {
   background: color-mix(in srgb, currentColor 8%, transparent);

@@ -18,7 +18,10 @@ export declare function requestJSON(fetcher: Fetch, baseURL: string, path: strin
     allowError?: boolean;
 }): Promise<Record<string, unknown>>;
 export declare function payload(json: Record<string, unknown>): Record<string, unknown>;
-export declare function ttl<K, V>(lifetime: number, read: (key: K) => Promise<V>): {
+export declare function ttl<K, V>(lifetime: number, read: (key: K) => Promise<V>, changed?: (value?: V, previous?: V) => void): {
+    peek(key: K): V | undefined;
+    refresh(key: K): Promise<V>;
     get(key: K): Promise<V>;
+    invalidate(key: K): void;
     clear(): void;
 };

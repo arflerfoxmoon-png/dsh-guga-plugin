@@ -27,9 +27,11 @@ export function apply(ctx: Context, config: Options): void {
   const baseURL = endpoint(config.baseURL)
   const siteId = createHash('sha256').update(baseURL).digest('hex').slice(0, 24)
   const credential = credentialKey('dsh-guga-plugin', 'site-' + siteId)
-  const catalog = new Catalog(baseURL, fetch)
   let registration: AdapterRegistrationHandle | undefined
   let disposed = false
+  const catalog = new Catalog(baseURL, fetch, undefined, () => {
+    if (!disposed && registration) ctx.emit('llm/models-updated', PROVIDER)
+  })
   let updates: Updates | undefined
   ctx.inject(['profileContext', 'pluginManager'], scope => {
     const profile = scope.get('profileContext') as { dir: string }
@@ -56,18 +58,19 @@ export function apply(ctx: Context, config: Options): void {
     open: openInSystemBrowser,
   })
   const adapter = new GugaAdapter({
-    key: () => account.key(), routes: key => catalog.routes(key), endpoint: () => baseURL,
+    key: () => account.key(), routes: key => catalog.routes(key),
+    cachedRoutes: key => catalog.cachedRoutes(key), endpoint: () => baseURL,
     disabled: () => [], meta: () => ({}), antiDegrade: () => false,
     attachments: () => ctx.get('attachments'), fetcher: fetch,
   })
 
   function sync(connected: boolean) {
     if (disposed) return
-    catalog.clear()
     if (connected) {
       if (registration) registration.replace([PROVIDER])
       else registration = ctx.llm.registerAdapter([PROVIDER], adapter)
     } else {
+      catalog.clear()
       registration?.()
       registration = undefined
     }
@@ -86,7 +89,9 @@ export function apply(ctx: Context, config: Options): void {
       const [wallet, currency] = await Promise.all([readWallet(fetch, baseURL, key), catalog.currency()])
       result.wallet = walletOf(wallet, currency)
     } catch (error) {
-      result.accountError = error instanceof GatewayError && error.status === 401
+      const denied = error instanceof GatewayError && (error.status === 401 || error.status === 403)
+      if (denied) catalog.invalidate(key)
+      result.accountError = denied
         ? '咕嘎令牌已失效，请断开后重新连接。' : '暂时无法读取咕嘎账户。'
       result.wallet = account.username ? { username: account.username, packages: [], subscriptions: [] } : undefined
     }
@@ -98,12 +103,17 @@ export function apply(ctx: Context, config: Options): void {
     if (registration === undefined && key) return account.key().then(current => { if (current === key) sync(true) })
   }).catch(() => { if (!disposed) ctx.logger?.warn('Could not read the Guga credential') })
 
-  ctx.inject(['webServer', 'connection'], scope => registerRoutes(scope, account, status, () => updates))
+  ctx.inject(['webServer', 'connection'], scope => registerRoutes(scope, account, status, () => updates, async () => {
+    const key = await account.key()
+    if (!key || !registration) throw new GatewayError(401, '请先连接咕嘎账户。')
+    await catalog.refresh(key)
+  }))
   ctx.inject(['tools'], scope => registerCatalogTool(scope, async () => catalog.routes(await account.key()), () => !!registration))
   ctx.inject(['tools', 'attachments'], scope =>
     registerImageTool(scope, baseURL, () => account.key(), key => catalog.routes(key), () => !!registration))
   ctx.effect(() => () => {
     disposed = true
+    catalog.clear()
     account.cancel()
     registration?.()
   })

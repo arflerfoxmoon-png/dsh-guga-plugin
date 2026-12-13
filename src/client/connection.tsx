@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { Status } from '../protocol.ts'
+import { refreshModels } from './refresh-models.ts'
 import { GugaSection } from './GugaSection.tsx'
 
 type Action = 'authorize' | 'cancel' | 'open' | 'logout' | 'checkUpdate' | 'installUpdate' | 'enableUpdates' | 'disableUpdates'
@@ -21,6 +22,20 @@ export function GugaConnection() {
   const [busy, setBusy] = useState(false)
   const [copied, setCopied] = useState(false)
   const [reload, setReload] = useState(0)
+  const [notice, setNotice] = useState('')
+  async function refresh() {
+    setBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      await refreshModels()
+      setNotice('模型目录已刷新。')
+    } catch (error) {
+      setError(error instanceof Error ? error.message : '刷新失败，请稍后重试。')
+    } finally {
+      setBusy(false)
+    }
+  }
   const pending = status?.device
 
   useEffect(() => {
@@ -49,6 +64,7 @@ export function GugaConnection() {
     setError('')
     setCopied(false)
     try {
+      setNotice('')
       setStatus(await request(action))
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : '操作失败，请重试。')
@@ -83,7 +99,11 @@ export function GugaConnection() {
       <small role="status">正在等待咕嘎站点确认…</small>
     </> : status.connected ? <>
       <p>已接入 DSH。在模型选择器中选择「咕嘎 API」下的模型与分组。</p>
-      <div><button type="button" disabled={busy} onClick={() => void act('logout')}>断开连接</button></div>
+      <div className="guga-actions">
+      <button type="button" disabled={busy} onClick={() => void refresh()}>刷新模型目录</button>
+      <button type="button" disabled={busy} onClick={() => void act('logout')}>断开连接</button>
+    </div>
+    {notice && <small role="status">{notice}</small>}
     </> : <>
       <p>使用咕嘎账号在站点网页完成设备授权。</p>
       <div><button type="button" className="guga-primary" disabled={busy} onClick={() => void act('authorize')}>连接咕嘎账号</button></div>

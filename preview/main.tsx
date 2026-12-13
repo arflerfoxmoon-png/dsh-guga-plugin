@@ -37,9 +37,12 @@ if (blank || cold || location.search === '?models') {
   if (cold) {
     snapshot = { ...ready, current: null, groups: [], status: 'idle', routable: null }
   }
+  let loads = 0
+  document.body.dataset.loads = '0'
   const listeners = new Set<() => void>()
   root.render(<div style={{ position: 'absolute', bottom: 120, left: 24 }}>
     <ModelMenu locked={false} available load={() => {
+      document.body.dataset.loads = String(++loads)
       if (!cold || snapshot.status !== 'idle') return
       snapshot = ready
       for (const fn of listeners) fn()

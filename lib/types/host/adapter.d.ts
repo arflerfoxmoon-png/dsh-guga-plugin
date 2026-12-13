@@ -10,6 +10,7 @@ export declare function wirePath(wire: Wire, model: string): string;
 interface Dependencies {
     key(): Promise<string | undefined>;
     routes(key?: string): Promise<PricingRoute[]>;
+    cachedRoutes(key?: string): PricingRoute[];
     endpoint(): string;
     disabled(): readonly string[];
     meta(model: string): {

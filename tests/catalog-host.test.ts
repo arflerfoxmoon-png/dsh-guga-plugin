@@ -1,0 +1,66 @@
+import { afterEach, expect, it, vi } from 'vitest'
+import type { Context } from '@deepseek-ai/cordis'
+import type { GugaAdapter } from '../src/host/adapter.ts'
+import { apply } from '../src/index.ts'
+
+afterEach(() => { vi.unstubAllGlobals() })
+
+it('uses the owner refresh endpoint, not picker reads, to populate the shared host directory', async () => {
+  let adapter!: GugaAdapter
+  type Handler = (req: { method: string; headers: Record<string, string> },
+    res: { writeHead(status: number): void; end(body: string): void }) => Promise<void>
+  let handler!: Handler
+  const emit = vi.fn()
+  const disposers: Array<() => void> = []
+  let identity = 'a'
+  let owner = true
+  const context = {
+    emit,
+    llm: { registerAdapter: (_: string[], instance: GugaAdapter) => { adapter = instance; return () => {} } },
+    credentials: { readRecord: async () => ({ kind: 'grant', payload: { token: identity } }) },
+    inject(deps: string[], mount: (scope: unknown) => void) { if (deps.includes('webServer')) mount(context) },
+    get: () => ({ admit: () => ({ peer: { principal: { kind: owner ? 'owner' : 'guest' } } }) }),
+    effect(setup: () => () => void) { disposers.push(setup()) },
+    webServer: { register(route: { path: string; handler: Handler }) {
+      if (route.path === '/guga/refreshModels') handler = route.handler
+      return () => {}
+    } },
+  }
+  const read = vi.fn<() => Promise<Response>>()
+  const fetcher = vi.fn<typeof fetch>(async url => {
+    if (url === 'https://relay.example/api/status') return Response.json({})
+    if (url === 'https://relay.example/api/dsh/v1/models') return read()
+    throw new Error('Unexpected request')
+  })
+  vi.stubGlobal('fetch', fetcher)
+  apply(context as unknown as Context, { baseURL: 'https://relay.example' })
+  await vi.waitFor(() => expect(adapter).toBeDefined())
+  async function refresh(method = 'POST', marker = '1') {
+    let status = 0
+    let body = ''
+    await handler({ method, headers: { 'x-dsh-guga': marker } }, {
+      writeHead: n => { status = n }, end: data => { body = data },
+    })
+    return { status, body: JSON.parse(body) }
+  }
+  expect((await refresh('GET')).status).toBe(405)
+  expect((await refresh('POST', '')).status).toBe(403)
+  owner = false
+  expect((await refresh()).status).toBe(403)
+  owner = true
+  expect(await adapter.listModels('guga')).toEqual([])
+  expect(fetcher).not.toHaveBeenCalled()
+  read.mockResolvedValueOnce(Response.json({
+    group_refs: { fast: '#1' }, data: [{ model_name: 'test-model', enable_groups: ['fast'] }],
+  })).mockResolvedValueOnce(new Response(null, { status: 502 }))
+  const ok = { status: 200, body: { ok: true } }
+  expect(await Promise.all([refresh(), refresh()])).toEqual([ok, ok])
+  expect(emit).toHaveBeenCalledWith('llm/models-updated', 'guga')
+  expect(read).toHaveBeenCalledTimes(1)
+  expect((await refresh()).status).toBe(502)
+  expect(await adapter.listModels('guga')).toMatchObject([{ id: 'fast::test-model' }])
+  identity = 'b'
+  expect(await adapter.listModels('guga')).toEqual([])
+  expect(read).toHaveBeenCalledTimes(2)
+  for (const dispose of disposers) dispose()
+})

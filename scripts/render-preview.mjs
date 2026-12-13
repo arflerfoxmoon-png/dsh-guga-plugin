@@ -13,9 +13,20 @@ try {
     for (const width of [1100, 420]) {
       const page = await browser.newPage({ viewport: { width, height: 900 }, colorScheme })
       const errors = []
+      let refreshes = 0
+      let response = 200
+      page.setDefaultTimeout(4500)
       page.on('pageerror', error => errors.push(error.message))
       await page.route('https://guga.preview/**', async route => {
         const pathname = new URL(route.request().url()).pathname
+        if (pathname === '/guga/refreshModels') {
+          if (route.request().method() !== 'POST' || route.request().headers()['x-dsh-guga'] !== '1') {
+            errors.push('Refresh must use the protected POST route')
+          }
+          refreshes++
+          await route.fulfill({ status: response, json: { ok: response === 200 } })
+          return
+        }
         const file = pathname.startsWith('/assets/') ? resolve(built, 'assets', basename(pathname)) : resolve(built, 'index.html')
         await route.fulfill({ path: file, body: await readFile(file) })
       })
@@ -29,12 +40,20 @@ try {
       await menu.getByRole('button', { name: '官方 API' }).waitFor()
       await page.screenshot({ path: resolve(output, `menu-sources-${colorScheme}-${width}.png`) })
       await menu.getByRole('button', { name: '咕嘎 API' }).click()
-      await menu.getByRole('button', { name: /DeepSeek-0.08x-福利/ }).waitFor()
+      const series = menu.getByRole('button', { name: /^DeepSeek / })
+      await series.click()
       await page.screenshot({ path: resolve(output, `menu-groups-${colorScheme}-${width}.png`) })
-      await menu.getByRole('button', { name: /DeepSeek-0.08x-福利/ }).click()
-      await menu.getByRole('button', { name: /deepseek-v4-flash/ }).waitFor()
+      const pro = menu.getByRole('button', { name: /deepseek-v4-pro/ })
+      await pro.press('Enter')
+      const leaf = menu.getByRole('button', { name: /DeepSeek-0.08x-福利/ })
+      await leaf.waitFor()
+      if (!(await leaf.innerText()).includes('0.08x') || await menu.locator('.guga-model-leaf').count() !== 2) {
+        throw new Error('Expected both price groups')
+      }
       await page.screenshot({ path: resolve(output, `menu-models-${colorScheme}-${width}.png`) })
+      await pro.click()
       await menu.getByRole('button', { name: /deepseek-v4-flash/ }).click()
+      await leaf.click()
       if (!(await trigger.getAttribute('aria-label')).includes('deepseek-v4-flash · DeepSeek-0.08x-福利')) {
         throw new Error('Grouped model did not become the exact active route')
       }
@@ -43,10 +62,25 @@ try {
       await menu.getByRole('button', { name: /deepseek-v4-pro/ }).waitFor()
       await page.keyboard.press('Escape')
       await menu.waitFor({ state: 'hidden' })
-      await page.goto('https://guga.preview/?cold')
-      await trigger.filter({ hasText: 'deepseek-v4-pro' }).waitFor({ timeout: 3000 })
-      if (!(await trigger.innerText()).includes('high')) throw new Error('Missing effort before opening menu')
+      const loadCount = () => page.locator('body').getAttribute('data-loads')
+      if (refreshes || await loadCount() !== '0') throw new Error('Automatic directory fetch')
+      response = 502
       await trigger.click()
+      await menu.getByRole('button', { name: '刷新目录' }).click()
+      await menu.getByRole('alert').waitFor()
+      await menu.getByRole('button', { name: '咕嘎 API' }).click()
+      await series.waitFor()
+      if (refreshes !== 1) throw new Error('Unexpected retries')
+      response = 200
+      await page.goto('https://guga.preview/?cold')
+      await trigger.click()
+      await menu.getByText('暂无模型，请点「刷新目录」。').waitFor()
+      if (refreshes !== 1 || await loadCount() !== '0') throw new Error('Cold open initiated I/O')
+      await menu.getByRole('button', { name: '刷新目录' }).click()
+      await trigger.filter({ hasText: 'deepseek-v4-pro' }).waitFor({ timeout: 3000 })
+      if (refreshes !== 2 || await loadCount() !== '1' || !(await trigger.innerText()).includes('high')) {
+        throw new Error('Explicit refresh failed')
+      }
       await menu.locator('.guga-model-effort').click()
       await menu.getByRole('button', { name: /High/ }).waitFor({ timeout: 3000 })
       await page.goto('https://guga.preview/?blank')

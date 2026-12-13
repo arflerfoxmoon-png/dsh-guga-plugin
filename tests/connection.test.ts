@@ -70,7 +70,7 @@ it('advertises only usable groups and streams against the selected group with th
     })
   })
   const adapter = new GugaAdapter({
-    key: async () => fixtureKey, routes: async () => routes, endpoint: () => baseURL,
+    key: async () => fixtureKey, routes: async () => routes, cachedRoutes: () => routes, endpoint: () => baseURL,
     disabled: () => [], meta: () => ({}), antiDegrade: () => false, attachments: () => undefined, fetcher,
   })
   const options = {
@@ -137,7 +137,7 @@ it('uses the saved account and the exact image group, without advertising images
   const getImage = vi.fn(async (_url: URL) => bytes)
   const attachments = { saveImage: vi.fn(async () => attachment as never), saveFile: vi.fn() }
   const adapter = new GugaAdapter({
-    key: async () => fixtureKey, routes: async () => routes, endpoint: () => baseURL,
+    key: async () => fixtureKey, routes: async () => routes, cachedRoutes: () => routes, endpoint: () => baseURL,
     disabled: () => [], meta: () => ({}), antiDegrade: () => false, attachments: () => undefined, fetcher,
   })
   expect(await adapter.listModels('guga')).toEqual([])
@@ -168,7 +168,7 @@ it.each([200, 404, 429])('prefers Responses on generic GPT routes (HTTP %i)', as
     return new Response('data: {"choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream' } })
   })
   const adapter = new GugaAdapter({
-    key: async () => fixtureKey, routes: async () => routes, endpoint: () => baseURL,
+    key: async () => fixtureKey, routes: async () => routes, cachedRoutes: () => routes, endpoint: () => baseURL,
     disabled: () => [], meta: () => ({}), antiDegrade: () => false, attachments: () => undefined, fetcher,
   })
   const result = collect(adapter.stream({ provider: 'guga', model: routes[0].id,

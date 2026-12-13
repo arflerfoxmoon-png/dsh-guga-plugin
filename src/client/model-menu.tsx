@@ -1,13 +1,14 @@
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
-import type { ModelCatalogModel, ModelProviderGroup, ModelSelection } from '@deepseek-ai/dsh-api-session-controller/types'
+import type { ModelCatalogModel, ModelSelection } from '@deepseek-ai/dsh-api-session-controller/types'
 import type { ModelSelectInjected } from '@deepseek-ai/dsh-client-ui-model-selection/client'
 import { DISPLAY_NAME, PROVIDER, splitRoute } from '../protocol.ts'
+import { modelTree, seriesFor, type Route } from './model-tree.ts'
+import { refreshModels } from './refresh-models.ts'
 import './guga.css'
 
 type Source = 'official' | 'guga' | 'custom'
 type Path = { source: Source; group?: string }
-type Route = { provider: ModelProviderGroup; model: ModelCatalogModel }
 type PickerProps = Pick<ModelSelectInjected, 'load' | 'select'> & {
   locked: boolean
   available: boolean
@@ -49,13 +50,34 @@ export function ModelMenu({ locked, available, directory, load, select }: Picker
   useEffect(() => {
     if (state.current || confirmed?.directory !== directory) setConfirmed(undefined)
   }, [directory, state.current, confirmed])
-  // The host caches the catalog and coalesces concurrent loads. Rebind on
-  // session changes, even when the composer reuses this component.
-  const loadRef = useRef(load)
-  useEffect(() => { loadRef.current = load }, [load])
-  useEffect(() => {
-    if (available) loadRef.current()
-  }, [available, directory])
+  const [expanded, setExpanded] = useState(new Set<string>())
+  const [refreshing, setRefreshing] = useState(false)
+  const [notice, setNotice] = useState('')
+  function toggle(key: string) {
+    setExpanded(previous => {
+      const next = new Set(previous)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      return next
+    })
+  }
+
+  // Snapshot subscription above is passive. Only this button initiates I/O.
+  async function refresh() {
+    if (refreshing) return
+    setRefreshing(true)
+    setNotice('')
+    setError('')
+    try {
+      if (!path || path.source === 'guga') await refreshModels()
+      setNotice('目录已刷新')
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : '刷新失败，请稍后重试。')
+    } finally {
+      load()
+      setRefreshing(false)
+    }
+  }
   const busy = state.pending != null
   const routes = state.groups.flatMap(provider => provider.models.map(model => ({ provider, model })))
   const current = routes.find(({ provider, model }) => provider.id === selection?.provider && model.id === selection.model)
@@ -72,10 +94,38 @@ export function ModelMenu({ locked, available, directory, load, select }: Picker
   const visible = (words.length && !path ? routes : sourceRoutes)
     .filter(route => path?.group === undefined || groupOf(route) === path.group)
     .filter(route => {
-      const haystack = [modelName(route), groupOf(route), route.provider.name, showBadge(route.model)].join(' ').toLowerCase()
+      const haystack = [modelName(route), groupOf(route), route.provider.name, showBadge(route.model),
+        route.provider.id === PROVIDER ? seriesFor(modelName(route)) : ''].join(' ').toLowerCase()
       return words.every(word => haystack.includes(word))
     })
   const showingModels = path?.group !== undefined || words.length > 0
+  const tree = path?.source === 'guga' && !showingModels ? modelTree(sourceRoutes) : undefined
+
+  function leaf(route: Route, nested = false) {
+    const { provider, model } = route
+    const selected = selection?.provider === provider.id && selection.model === model.id
+    return <button type="button" className={'guga-model-row' + (nested ? ' guga-model-leaf' : '')}
+      key={JSON.stringify([provider.id, model.id])}
+      disabled={busy || locked} aria-pressed={selected} title={routeTitle(route)}
+      onClick={() => selected ? close(true) : void submit({ provider: provider.id, model: model.id })}>
+      <span>{nested ? groupOf(route) || '默认分组' : modelName(route)}
+        {!nested && words.length > 0 && path?.group === undefined &&
+          <small className="guga-model-context">{provider.id === PROVIDER ? DISPLAY_NAME + ' / ' + groupOf(route) : provider.name}</small>}
+      </span>
+      <small>{showBadge(model)}{selected ? ' ✓' : ''}</small>
+    </button>
+  }
+
+  function branch(key: string, name: string, count: number, children: () => React.ReactNode) {
+    const active = expanded.has(key)
+    return <div className="guga-model-branch" key={key}>
+      <button type="button" className="guga-model-row" aria-expanded={active} onClick={() => toggle(key)}>
+        <span><span aria-hidden="true">{active ? '▾ ' : '▸ '}</span>{name}</span>
+        <small>{count}</small>
+      </button>
+      {active && <div className="guga-model-children">{children()}</div>}
+    </div>
+  }
 
   function close(restoreFocus = false) {
     setOpen(false)
@@ -155,13 +205,13 @@ export function ModelMenu({ locked, available, directory, load, select }: Picker
       aria-haspopup="dialog" aria-controls={open ? id : undefined} aria-expanded={open} aria-label={'模型：' + name}
       onClick={() => {
         if (open) { close(); return }
-        setPath(undefined); setQuery(''); setEffort(false); setError(''); setOpen(true); load()
+        setPath(undefined); setQuery(''); setEffort(false); setError(''); setNotice(''); setOpen(true)
       }}>
       <span>{name}</span>{currentEffort && <small>{currentEffort}</small>}<span aria-hidden="true">⌄</span>
     </button>
     {open && createPortal(
       <div ref={menu} id={id} className="guga-model-menu" role="dialog" aria-label="选择模型" tabIndex={-1}
-        onKeyDown={keyboard} aria-busy={busy || state.status === 'loading'}
+        onKeyDown={keyboard} aria-busy={busy || refreshing}
         onBlur={event => {
           if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)
               && event.relatedTarget !== trigger.current) close()
@@ -172,41 +222,36 @@ export function ModelMenu({ locked, available, directory, load, select }: Picker
           {(path || effort) && <button type="button" aria-label="返回上一级" onClick={back}>‹</button>}
           <strong>{effort ? '推理力度' : path?.group !== undefined ? groups.get(path.group)?.label ?? path.group
             : sources.find(source => source.id === path?.source)?.name ?? '选择模型'}</strong>
+          {!effort && <button type="button" className="guga-model-refresh" disabled={refreshing}
+            onClick={() => void refresh()}>{refreshing ? '刷新中…' : '刷新目录'}</button>}
           {!path && !effort && current?.model.reasoning?.efforts.length
             ? <button type="button" className="guga-model-effort" onClick={() => setEffort(true)}>推理力度 ›</button> : null}
         </div>
         {!effort && <input className="guga-model-search" type="search" aria-label="搜索模型或分组"
           value={query} onChange={event => setQuery(event.target.value)} placeholder="搜索模型或分组…" />}
+        {(error || state.error) ? <p role="alert" className="guga-model-note">{error || state.error}</p>
+          : notice && <p className="guga-model-note" role="status">{notice}</p>}
         <div className="guga-model-list">
           {effort ? current?.model.reasoning?.efforts.map(level =>
             <button type="button" className="guga-model-row" key={level.id} disabled={busy}
               aria-pressed={level.id === currentEffort} onClick={() => void submit({
                 provider: current.provider.id, model: current.model.id, reasoningEffort: level.id,
               })}><span>{level.name}</span>{level.id === currentEffort && <small>✓</small>}</button>)
-            : showingModels ? visible.map(route => {
-              const { provider, model } = route
-              const selected = selection?.provider === provider.id && selection.model === model.id
-              return <button type="button" className="guga-model-row" key={JSON.stringify([provider.id, model.id])}
-                disabled={busy || locked} aria-pressed={selected} title={routeTitle(route)}
-                onClick={() => selected ? close(true) : void submit({ provider: provider.id, model: model.id })}>
-                <span>{modelName(route)}{words.length > 0 && path?.group === undefined &&
-                  <small className="guga-model-context">{provider.id === PROVIDER ? DISPLAY_NAME + ' / ' + groupOf(route) : provider.name}</small>}</span>
-                <small>{showBadge(model)}{selected ? ' ✓' : ''}</small>
-              </button>
-            }) : path ? [...groups].map(([group, value]) =>
+            : showingModels ? visible.map(route => leaf(route))
+            : tree ? [...tree].map(([name, models]) => branch('series:' + name, name, models.size, () =>
+              [...models].map(([model, leaves]) => branch('model:' + model, model, leaves.length, () =>
+                leaves.map(route => leaf(route, true))))))
+            : path ? [...groups].map(([group, value]) =>
               <button type="button" className="guga-model-row" key={group} onClick={() => setPath({ ...path, group })}>
                 <span>{value.label}</span><small>{value.count} <span aria-hidden="true">›</span></small>
               </button>) : sources.map(source =>
                 <button type="button" className="guga-model-row" key={source.id} onClick={() => setPath({ source: source.id })}>
                   <span>{source.name}</span><small aria-hidden="true">›</small>
                 </button>)}
-          {!effort && (path || showingModels) && (showingModels ? !visible.length : !groups.size) &&
-            <p className="guga-model-note" role="status">{state.status === 'loading' ? '正在读取模型…'
-              : words.length ? '没有匹配的模型' : path?.source === 'guga' ? '暂无模型，可在设置中检查咕嘎连接' : '暂无可用模型'}</p>}
+          {!effort && !refreshing && (!routes.length || (path || showingModels) && (showingModels ? !visible.length : !groups.size)) &&
+            <p className="guga-model-note" role="status">{words.length && routes.length ? '没有匹配的模型' : '暂无模型，请点「刷新目录」。'}</p>}
           {!effort && state.failures.filter(failure => !path || sourceOf(failure.id) === path.source).map(failure =>
             <p className="guga-model-note" key={failure.id}>{failure.name}：{failure.message}</p>)}
-          {(error || state.error) && <p role="alert" className="guga-model-note">{error || state.error}</p>}
-          {!error && (state.error || state.failures.length > 0) && <button type="button" onClick={load}>重试</button>}
         </div>
       </div>, document.body)}
   </>

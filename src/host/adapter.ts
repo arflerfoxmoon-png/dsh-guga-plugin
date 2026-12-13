@@ -43,6 +43,7 @@ export function wirePath(wire: Wire, model: string) {
 interface Dependencies {
   key(): Promise<string | undefined>
   routes(key?: string): Promise<PricingRoute[]>
+  cachedRoutes(key?: string): PricingRoute[]
   endpoint(): string
   disabled(): readonly string[]
   meta(model: string): { config?: ModelMeta; ui?: ModelMeta }
@@ -73,12 +74,12 @@ export class GugaAdapter extends LlmAdapter {
 
   override async listModels(provider: string) {
     const disabled = new Set(this.deps.disabled())
-    return (await this.deps.routes(await this.deps.key())).filter(route => !route.imageWire && !disabled.has(route.model))
+    return this.deps.cachedRoutes(await this.deps.key()).filter(route => !route.imageWire && !disabled.has(route.model))
       .map(route => this.modelInfo(provider, route.id, route))
   }
 
   override async resolveModel(provider: string, model: string) {
-    const route = (await this.deps.routes(await this.deps.key())).find(route => route.id === model)
+    const route = this.deps.cachedRoutes(await this.deps.key()).find(route => route.id === model)
     return this.modelInfo(provider, model, route)
   }
 

@@ -14,13 +14,14 @@ function respond(res: ServerResponse, status: number, body: object) {
   res.end(JSON.stringify(body))
 }
 
-export function registerRoutes(ctx: Context, account: Account, status: () => Promise<Status>, getUpdates: () => Updates | undefined): void {
+export function registerRoutes(ctx: Context, account: Account, status: () => Promise<Status>, getUpdates: () => Updates | undefined, refreshModels: () => Promise<void>): void {
   function updater() {
     const service = getUpdates()
     if (!service) throw new GatewayError(503, '当前 DSH 未提供插件管理服务。')
     return service
   }
   const routes = {
+    refreshModels,
     checkUpdate: () => updater().run('check'),
     installUpdate: () => updater().run('install'),
     enableUpdates: () => updater().enable(true),
@@ -46,6 +47,7 @@ export function registerRoutes(ctx: Context, account: Account, status: () => Pro
         if (req.headers['x-dsh-guga'] !== '1') return respond(res, 403, { message: '请从 DSH 设置页操作。' })
         try {
           await mutate?.()
+          if (action === 'refreshModels') return respond(res, 200, { ok: true })
           respond(res, 200, await status())
         } catch (error) {
           if (error instanceof GatewayError) respond(res, error.status, { message: error.message })

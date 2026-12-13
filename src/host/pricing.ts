@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util'
 import { AUTO_GROUP, money, routeId, type ModelRoute } from '../protocol.ts'
 import { modelCaps, readMeta, wireFor } from './model-caps.ts'
 import { array, numeric, object, payload, requestJSON, str, strings, ttl, type Fetch } from './gateway.ts'
@@ -127,7 +128,7 @@ export function parsePricing(body: unknown, currency: Currency): PricingRoute[] 
 export class Catalog {
   private readonly siteCache
   private readonly pricingCache
-  constructor(baseURL: string, fetcher: Fetch, lifetime = 300_000) {
+  constructor(baseURL: string, fetcher: Fetch, lifetime = 300_000, notify?: () => void) {
     this.siteCache = ttl(lifetime, async (_: null) => parseSite(await requestJSON(fetcher, baseURL, '/api/status')))
     this.pricingCache = ttl(lifetime, async (key: string | undefined) => {
       if (!key) return []
@@ -136,10 +137,16 @@ export class Catalog {
         this.currency(),
       ])
       return parsePricing(body, currency)
+    }, (next, previous) => {
+      if (!isDeepStrictEqual(next, previous)) notify?.()
     })
   }
   site() { return this.siteCache.get(null) }
   async currency() { return (await this.site().catch(() => undefined))?.currency ?? defaultCurrency }
+  // Host UI reads, including DSH's automatic reloads, are strictly local.
+  cachedRoutes(key?: string) { return this.pricingCache.peek(key) ?? [] }
+  invalidate(key: string) { this.pricingCache.invalidate(key) }
+  refresh(key: string) { return this.pricingCache.refresh(key) }
   routes(key?: string) { return this.pricingCache.get(key) }
   clear() { this.siteCache.clear(); this.pricingCache.clear() }
 }

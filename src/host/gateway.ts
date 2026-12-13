@@ -75,18 +75,61 @@ export function payload(json: Record<string, unknown>) {
   return json.data && typeof json.data === 'object' && !Array.isArray(json.data) ? object(json.data) : json
 }
 
-export function ttl<K, V>(lifetime: number, read: (key: K) => Promise<V>) {
-  let entry: { key: K; expires: number; value: Promise<V> } | undefined
+// One slot per catalog instance. Replacing the key detaches any late response;
+// no credential or route data is serialized or shared between sites.
+export function ttl<K, V>(lifetime: number, read: (key: K) => Promise<V>, changed?: (value?: V, previous?: V) => void) {
+  type Entry = {
+    key: K
+    good?: { value: V; expires: number }
+    pending?: Promise<V>
+    failure?: { error: unknown; retryAt: number }
+  }
+  let entry: Entry | undefined
+  function slot(key: K) {
+    if (!entry || entry.key !== key) entry = { key }
+    return entry
+  }
+  function refresh(current: Entry): Promise<V> {
+    if (current.pending) return current.pending
+    if (current.failure && current.failure.retryAt > Date.now()) return Promise.reject(current.failure.error)
+    const previous = current.good
+    current.pending = read(current.key).then(value => {
+      if (entry !== current) throw new GatewayError(409, '咕嘎连接已变更，请重试。')
+      current.good = { value, expires: Date.now() + lifetime }
+      current.failure = undefined
+      changed?.(value, previous?.value)
+      return value
+    }, (error: unknown) => {
+      if (entry === current) {
+        const status = error instanceof GatewayError ? error.status : 0
+        const retry = error instanceof GatewayError ? error.retryAfterMs ?? 0 : 0
+        current.failure = { error, retryAt: Date.now() + Math.max(15_000, retry) }
+        // Keep the last successful snapshot only for transient gateway failures.
+        if (previous && !(status === 408 || status === 429 || status >= 500)) {
+          current.good = undefined
+          changed?.(undefined, previous.value)
+        }
+      }
+      throw error
+    }).finally(() => { current.pending = undefined })
+    return current.pending
+  }
   return {
+    peek(key: K) { return slot(key).good?.value },
+    refresh(key: K) { return refresh(slot(key)) },
     get(key: K) {
-      if (entry?.key === key && entry && entry.expires > Date.now()) return entry.value
-      const current = { key, expires: Infinity, value: read(key) }
-      entry = current
-      void current.value.then(
-        () => { current.expires = Date.now() + lifetime },
-        () => { if (entry === current) entry = undefined },
-      )
-      return current.value
+      const current = slot(key)
+      if (!current.good) return refresh(current)
+      if (current.good.expires <= Date.now() && (!current.failure || current.failure.retryAt <= Date.now())) {
+        void refresh(current).catch(() => {}) // a foreground read still has the last good value
+      }
+      return Promise.resolve(current.good.value)
+    },
+    invalidate(key: K) {
+      if (!entry || entry.key !== key) return
+      const previous = entry.good
+      entry = undefined
+      if (previous) changed?.(undefined, previous.value)
     },
     clear() { entry = undefined },
   }

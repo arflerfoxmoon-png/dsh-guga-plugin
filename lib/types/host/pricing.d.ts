@@ -45,9 +45,12 @@ export declare function parsePricing(body: unknown, currency: Currency): Pricing
 export declare class Catalog {
     private readonly siteCache;
     private readonly pricingCache;
-    constructor(baseURL: string, fetcher: Fetch, lifetime?: number);
+    constructor(baseURL: string, fetcher: Fetch, lifetime?: number, notify?: () => void);
     site(): Promise<Site>;
     currency(): Promise<Currency>;
+    cachedRoutes(key?: string): PricingRoute[];
+    invalidate(key: string): void;
+    refresh(key: string): Promise<PricingRoute[]>;
     routes(key?: string): Promise<PricingRoute[]>;
     clear(): void;
 }
