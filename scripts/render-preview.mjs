@@ -43,6 +43,22 @@ try {
       await menu.getByRole('button', { name: /deepseek-v4-pro/ }).waitFor()
       await page.keyboard.press('Escape')
       await menu.waitFor({ state: 'hidden' })
+      await page.goto('https://guga.preview/?cold')
+      await trigger.filter({ hasText: 'deepseek-v4-pro' }).waitFor({ timeout: 3000 })
+      if (!(await trigger.innerText()).includes('high')) throw new Error('Missing effort before opening menu')
+      await trigger.click()
+      await menu.locator('.guga-model-effort').click()
+      await menu.getByRole('button', { name: /High/ }).waitFor({ timeout: 3000 })
+      await page.goto('https://guga.preview/?blank')
+      await trigger.click()
+      await menu.getByRole('searchbox').fill('gpt-5.6-sol')
+      await menu.getByRole('button', { name: /gpt-5.6-sol/ }).click()
+      await menu.waitFor({ state: 'hidden' })
+      const route = await page.locator('body').getAttribute('data-selected')
+      if (!route?.startsWith('guga/') || !route.endsWith('::gpt-5.6-sol')
+        || !(await trigger.getAttribute('aria-label')).includes('gpt-5.6-sol')) {
+        throw new Error('Blank session lost the acknowledged model before the first projection')
+      }
       if (errors.length) throw new Error(errors.join('\n'))
       await page.close()
     }

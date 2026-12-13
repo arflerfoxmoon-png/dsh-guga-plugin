@@ -43,11 +43,24 @@ export function ModelMenu({ locked, available, directory, load, select }: Picker
   const trigger = useRef<HTMLButtonElement>(null)
   const menu = useRef<HTMLDivElement>(null)
   const id = useId()
-  const busy = state.pending !== null
+  // Blank sessions can acknowledge selectModel before the first projection arrives.
+  const [confirmed, setConfirmed] = useState<{ directory: PickerProps['directory']; selection: ModelSelection }>()
+  const selection = state.current ?? (confirmed?.directory === directory ? confirmed.selection : undefined)
+  useEffect(() => {
+    if (state.current || confirmed?.directory !== directory) setConfirmed(undefined)
+  }, [directory, state.current, confirmed])
+  // The host caches the catalog and coalesces concurrent loads. Rebind on
+  // session changes, even when the composer reuses this component.
+  const loadRef = useRef(load)
+  useEffect(() => { loadRef.current = load }, [load])
+  useEffect(() => {
+    if (available) loadRef.current()
+  }, [available, directory])
+  const busy = state.pending != null
   const routes = state.groups.flatMap(provider => provider.models.map(model => ({ provider, model })))
-  const current = routes.find(({ provider, model }) => provider.id === state.current?.provider && model.id === state.current.model)
-  const name = current ? routeTitle(current) : state.current?.model ?? '选择模型'
-  const currentEffort = state.current?.reasoningEffort ?? current?.model.reasoning?.defaultEffort ?? state.retainedEffort
+  const current = routes.find(({ provider, model }) => provider.id === selection?.provider && model.id === selection.model)
+  const name = current ? routeTitle(current) : selection?.model ?? '选择模型'
+  const currentEffort = selection?.reasoningEffort ?? current?.model.reasoning?.defaultEffort ?? state.retainedEffort
   const sourceRoutes = routes.filter(route => sourceOf(route.provider.id) === path?.source)
   const groups = new Map<string, { label: string; count: number }>()
   for (const route of sourceRoutes) {
@@ -114,7 +127,10 @@ export function ModelMenu({ locked, available, directory, load, select }: Picker
     setError('')
     try {
       const result = await select(selection)
-      if (result?.ok) close(true)
+      if (result?.ok) {
+        if (!directory.getSnapshot().current) setConfirmed({ directory, selection })
+        close(true)
+      }
       else setError(result?.error.message ?? '当前会话无法切换模型')
     } catch {
       setError('模型切换失败，请重试')
@@ -169,7 +185,7 @@ export function ModelMenu({ locked, available, directory, load, select }: Picker
               })}><span>{level.name}</span>{level.id === currentEffort && <small>✓</small>}</button>)
             : showingModels ? visible.map(route => {
               const { provider, model } = route
-              const selected = state.current?.provider === provider.id && state.current.model === model.id
+              const selected = selection?.provider === provider.id && selection.model === model.id
               return <button type="button" className="guga-model-row" key={JSON.stringify([provider.id, model.id])}
                 disabled={busy || locked} aria-pressed={selected} title={routeTitle(route)}
                 onClick={() => selected ? close(true) : void submit({ provider: provider.id, model: model.id })}>

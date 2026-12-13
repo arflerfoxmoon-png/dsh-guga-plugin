@@ -15,15 +15,17 @@ const status: Status = {
   },
 }
 const root = createRoot(document.getElementById('root')!)
-if (location.search === '?models') {
+const blank = location.search === '?blank'
+const cold = location.search === '?cold'
+if (blank || cold || location.search === '?models') {
   document.documentElement.style.colorScheme = 'light dark'
   let snapshot: ModelDirectoryState = {
-    current: { provider: 'guga', model: 'DeepSeek-0.8x-破甲::deepseek-v4-pro' },
-    routable: true, pending: null, status: 'ready', failures: [], error: null,
+    current: blank ? null : { provider: 'guga', model: 'DeepSeek-0.8x-破甲::deepseek-v4-pro' },
+    routable: blank ? null : true, pending: null, status: blank ? 'loading' : 'ready', failures: [], error: null,
     groups: [
       { id: 'deepseek', name: 'DeepSeek API', models: [{ id: 'deepseek-v4-pro', name: 'DeepSeek V4 Pro' }] },
       { id: 'guga', name: '咕嘎 API', models: [
-        { id: 'DeepSeek-0.8x-破甲::deepseek-v4-pro', name: 'deepseek-v4-pro', badge: { text: '0.8x', tone: 'neutral' } },
+        { id: 'DeepSeek-0.8x-破甲::deepseek-v4-pro', name: 'deepseek-v4-pro', reasoning: { defaultEffort: 'high', efforts: [{ id: 'high', name: 'High' }] }, badge: { text: '0.8x', tone: 'neutral' } },
         { id: 'DeepSeek-0.08x-福利::deepseek-v4-pro', name: 'deepseek-v4-pro', badge: { text: '0.08x', tone: 'neutral' } },
         { id: 'DeepSeek-0.08x-福利::deepseek-v4-flash', name: 'deepseek-v4-flash', badge: { text: '0.08x', tone: 'neutral' } },
         { id: 'GPT-0.35x-高缓存满血::gpt-5.6-sol', name: 'gpt-5.6-sol' },
@@ -31,12 +33,24 @@ if (location.search === '?models') {
       { id: 'custom', name: '开发环境', models: [{ id: 'custom-1', name: '开发环境模型' }] },
     ],
   }
+  const ready = snapshot
+  if (cold) {
+    snapshot = { ...ready, current: null, groups: [], status: 'idle', routable: null }
+  }
   const listeners = new Set<() => void>()
   root.render(<div style={{ position: 'absolute', bottom: 120, left: 24 }}>
-    <ModelMenu locked={false} available load={() => {}} directory={{
+    <ModelMenu locked={false} available load={() => {
+      if (!cold || snapshot.status !== 'idle') return
+      snapshot = ready
+      for (const fn of listeners) fn()
+    }} directory={{
       getSnapshot: () => snapshot,
       subscribe(fn) { listeners.add(fn); return () => { listeners.delete(fn) } },
     }} select={async current => {
+      if (blank) {
+        document.body.dataset.selected = current.provider + '/' + current.model
+        return { ok: true, value: undefined }
+      }
       snapshot = { ...snapshot, current }
       for (const fn of listeners) fn()
       return { ok: true, value: undefined }

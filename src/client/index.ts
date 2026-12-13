@@ -5,6 +5,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-model-selection/client'
 import type { SlotCore } from '@deepseek-ai/dsh-client-ui-slots'
 import { GugaConnection } from './connection.tsx'
+import { mountModelOverride } from './model-compat.ts'
 import { ModelMenu } from './model-menu.tsx'
 import { DISPLAY_NAME } from '../protocol.ts'
 
@@ -23,7 +24,7 @@ export function apply(ctx: Context): void {
       inject(slot: 'conversation.input.model', mount: () => () => void): void
     }
     const sessions = scope.get('sessions') as unknown as ISessions
-    slots.inject('conversation.input.model', () => slots.register({
+    slots.inject('conversation.input.model', () => mountModelOverride(slots, () => slots.register({
       name: 'conversation.input.model',
       priority: -10,
       inject(sessionId) {
@@ -39,6 +40,6 @@ export function apply(ctx: Context): void {
             available ? directory.select(selection) : Promise.resolve(undefined),
         }
       },
-    }, ModelMenu))
+    }, ModelMenu)))
   })
 }
