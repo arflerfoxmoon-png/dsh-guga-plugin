@@ -2,7 +2,7 @@
 
 在对话输入框打开模型选择器，依次选择「咕嘎 API → 系列 → 模型 → 分组」。同名模型在不同分组是独立路由。搜索框也可直接按模型名、分组名或倍率查找。
 
-**0.3.8**：首次使用请点「刷新目录」。展开、搜索、重开和切换模型都只读当前账号的内存目录。临时网络错误保留上次成功结果，请稍后重试。启用 Subscription Hub 的用户仍用原生选择器，可在「设置 → 咕嘎 API」点「刷新模型目录」。推理和工具仍可按需读取路由。
+**0.3.9**：适配 DSH `0.3.0-rc.2` 的模型目录、图片附件和工具注册接口。首次使用请点「刷新目录」。展开、搜索、重开和切换模型都只读当前账号的内存目录。临时网络错误保留上次成功结果，请稍后重试。启用 Subscription Hub 的用户仍用原生选择器，可在「设置 → 咕嘎 API」点「刷新模型目录」。推理和工具仍可按需读取路由。
 
 连接后，AI 可以调用 `guga_catalog` 查看当前账号可用的分组、模型、价格和调用条件。固定费率按站端目录计算，动态价格和 Auto 路由会列出计费规则或候选分组。
 
@@ -32,7 +32,7 @@
 
 ## 安装与连接
 
-使用内置 DSH 核心为 `0.2.2-rc.5` 或兼容版本的 DSH Desktop Beta，或使用 Node.js 24.9 以上运行 DSH Web。
+使用内置 DSH 核心为 `0.3.0-rc.2`、`0.2.2-rc.5` 或兼容版本的 DSH Desktop Beta，或使用 Node.js 24.9 以上运行 DSH Web。
 
 1. 在 DSH Desktop 的插件管理器打开安装插件，将下面的发布包地址粘贴到安装输入框。
 2. 安装完成后重启 DSH。在「设置 → 咕嘎 API」点连接，登录咕嘎网页，核对验证码后授权。
@@ -41,13 +41,13 @@
 发布包地址
 
 ```text
-https://github.com/arflerfoxmoon-png/dsh-guga-plugin/releases/download/v0.3.8/dsh-guga-plugin-0.3.8.tgz
+https://github.com/arflerfoxmoon-png/dsh-guga-plugin/releases/download/v0.3.9/dsh-guga-plugin-0.3.9.tgz
 ```
 
 DSH Web 用户可以在终端安装同一发布包。
 
 ```powershell
-dsh plugin --profile web add https://github.com/arflerfoxmoon-png/dsh-guga-plugin/releases/download/v0.3.8/dsh-guga-plugin-0.3.8.tgz
+dsh plugin --profile web add https://github.com/arflerfoxmoon-png/dsh-guga-plugin/releases/download/v0.3.9/dsh-guga-plugin-0.3.9.tgz
 dsh web
 ```
 
@@ -58,7 +58,7 @@ dsh web
 pnpm install --frozen-lockfile
 pnpm run build
 npm pack
-dsh plugin --profile web add (Resolve-Path ./dsh-guga-plugin-0.3.8.tgz).Path
+dsh plugin --profile web add (Resolve-Path ./dsh-guga-plugin-0.3.9.tgz).Path
 dsh web
 ```
 

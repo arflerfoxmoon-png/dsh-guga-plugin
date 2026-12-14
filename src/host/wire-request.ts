@@ -1,3 +1,4 @@
+import { imageLimits } from './image-limits.ts'
 import { createHash } from 'node:crypto'
 import type { AttachmentStore } from '@deepseek-ai/dsh-attachment'
 import { LlmError, type ContentBlock, type GenerateOptions } from '@deepseek-ai/dsh-llm'
@@ -44,8 +45,9 @@ export async function prepare(request: GenerateOptions, wire: Wire, attachments?
     const compact = compactHistory && history.has(ref.attachmentId)
     const scale = Math.min(1, (compact ? 1280 : 2048) / Math.max(ref.width, ref.height))
     try {
+      const limits = imageLimits(compact ? 320 * 1024 : 2 * 1024 * 1024)
       const projected = await attachments.readImageRequest(ref, {
-        width: Math.max(1, Math.round(ref.width * scale)), height: Math.max(1, Math.round(ref.height * scale)), maxBytes: compact ? 320 * 1024 : 2 * 1024 * 1024,
+        width: Math.max(1, Math.round(ref.width * scale)), height: Math.max(1, Math.round(ref.height * scale)), ...limits,
       }, request.signal)
       return { data: Buffer.from(projected.data).toString('base64'), mediaType: projected.mediaType }
     } catch (error) {

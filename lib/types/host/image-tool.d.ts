@@ -32,5 +32,5 @@ export declare function generateImage(fetcher: Fetch, baseURL: string, key: stri
     group: string;
     requestId: string | undefined;
 }>;
-export declare function registerImageTool(ctx: Context, baseURL: string, key: () => Promise<string | undefined>, catalog: (key: string) => Promise<PricingRoute[]>, connected: () => boolean): void;
+export declare function registerImageTool(ctx: Context, baseURL: string, key: () => Promise<string | undefined>, catalog: (key: string) => Promise<PricingRoute[]>, track: (dispose: () => void) => void): void;
 export {};

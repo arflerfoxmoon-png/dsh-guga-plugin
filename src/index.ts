@@ -64,6 +64,25 @@ export function apply(ctx: Context, config: Options): void {
     attachments: () => ctx.get('attachments'), fetcher: fetch,
   })
 
+  // DSH 0.3 removed the conditional registration option.
+  const toolScopes = new Set<(active: boolean) => void>()
+  function bindTools(scope: Context, mount: (track: (dispose: () => void) => void) => void) {
+    scope.effect(() => {
+      const handles: (() => void)[] = []
+      function update(active: boolean) {
+        if (!active) {
+          for (const dispose of handles.splice(0).reverse()) dispose()
+        } else if (!handles.length) {
+          try { mount(dispose => handles.push(dispose)) }
+          catch (error) { update(false); throw error }
+        }
+      }
+      update(!!registration)
+      toolScopes.add(update)
+      return () => { toolScopes.delete(update); update(false) }
+    })
+  }
+
   function sync(connected: boolean) {
     if (disposed) return
     if (connected) {
@@ -74,6 +93,7 @@ export function apply(ctx: Context, config: Options): void {
       registration?.()
       registration = undefined
     }
+    for (const update of toolScopes) update(connected)
   }
 
   async function status(): Promise<Status> {
@@ -108,9 +128,10 @@ export function apply(ctx: Context, config: Options): void {
     if (!key || !registration) throw new GatewayError(401, '请先连接咕嘎账户。')
     await catalog.refresh(key)
   }))
-  ctx.inject(['tools'], scope => registerCatalogTool(scope, async () => catalog.routes(await account.key()), () => !!registration))
-  ctx.inject(['tools', 'attachments'], scope =>
-    registerImageTool(scope, baseURL, () => account.key(), key => catalog.routes(key), () => !!registration))
+  ctx.inject(['tools'], scope => bindTools(scope, track =>
+    registerCatalogTool(scope, async () => catalog.routes(await account.key()), track)))
+  ctx.inject(['tools', 'attachments'], scope => bindTools(scope, track =>
+    registerImageTool(scope, baseURL, () => account.key(), key => catalog.routes(key), track)))
   ctx.effect(() => () => {
     disposed = true
     catalog.clear()

@@ -16,8 +16,9 @@ it.each([
   expect(readImageRequest).toHaveBeenCalledTimes(3)
   expect(readImageRequest).toHaveBeenNthCalledWith(1, expect.anything(), {
     width, height: width * 9 / 16, maxBytes: width === 1280 ? 327680 : 2097152,
+    maxImageBytes: width === 1280 ? 327680 : 2097152, imageTargetBytes: width === 1280 ? 327680 : 2097152,
   }, undefined)
   for (const i of [2, 3]) expect(readImageRequest).toHaveBeenNthCalledWith(i, expect.anything(),
-    { width: 2048, height: 1152, maxBytes: 2097152 }, undefined)
+    { width: 2048, height: 1152, maxBytes: 2097152, maxImageBytes: 2097152, imageTargetBytes: 2097152 }, undefined)
   expect(JSON.stringify(serialize('responses', options)).match(/input_image/g)).toHaveLength(4)
 })

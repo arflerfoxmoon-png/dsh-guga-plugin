@@ -161,5 +161,5 @@ export declare function catalogPage(routes: readonly PricingRoute[], search: Sea
     }[];
     groups?: undefined;
 };
-export declare function registerCatalogTool(ctx: Context, catalog: () => Promise<PricingRoute[]>, connected: () => boolean): void;
+export declare function registerCatalogTool(ctx: Context, catalog: () => Promise<PricingRoute[]>, track: (dispose: () => void) => void): void;
 export {};

@@ -45,8 +45,8 @@ export function catalogPage(routes: readonly PricingRoute[], search: Search) {
   }
 }
 
-export function registerCatalogTool(ctx: Context, catalog: () => Promise<PricingRoute[]>, connected: () => boolean) {
-  ctx.tools.register(defineTool({
+export function registerCatalogTool(ctx: Context, catalog: () => Promise<PricingRoute[]>, track: (dispose: () => void) => void) {
+  track(ctx.tools.register(defineTool({
     name: 'guga_catalog',
     description: 'Read the connected Guga account’s available chat and image models, groups and pricing. Omit filters for a '
       + 'group overview. Filter by group or model to get exact model IDs and pricing. Auto and dynamic prices '
@@ -71,5 +71,5 @@ export function registerCatalogTool(ctx: Context, catalog: () => Promise<Pricing
       signal.throwIfAborted()
       return JSON.stringify(catalogPage(routes, input))
     },
-  }), { when: connected })
+  })))
 }

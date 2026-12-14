@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
-import type { ModelCatalogModel, ModelSelection } from '@deepseek-ai/dsh-api-session-controller/types'
+import type { ModelSelection } from '@deepseek-ai/dsh-api-session-controller/types'
 import type { ModelSelectInjected } from '@deepseek-ai/dsh-client-ui-model-selection/client'
 import { DISPLAY_NAME, PROVIDER, splitRoute } from '../protocol.ts'
 import { modelTree, seriesFor, type Route } from './model-tree.ts'
@@ -27,7 +27,7 @@ function sourceOf(id: string): Source {
 const groupOf = (route: Route) => route.provider.id === PROVIDER
   ? splitRoute(route.model.id).group : route.provider.id
 const modelName = (route: Route) => route.provider.id === PROVIDER ? splitRoute(route.model.id).model : route.model.name
-const showBadge = (model: ModelCatalogModel) => typeof model.badge?.text === 'string' ? model.badge.text : ''
+const showBadge = (model: Route['model']) => typeof model.badge?.text === 'string' ? model.badge.text : ''
 
 function routeTitle(route: Route) {
   return route.provider.id === PROVIDER ? modelName(route) + ' · ' + groupOf(route) : route.model.name

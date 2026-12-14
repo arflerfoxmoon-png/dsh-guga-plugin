@@ -1,3 +1,4 @@
+import { imageLimits } from './image-limits.ts'
 import { createHash, randomInt, randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { Context } from '@deepseek-ai/cordis'
@@ -234,10 +235,11 @@ function userImages(messages: Message[]) {
 
 async function readReference(attachments: AttachmentStore, ref: ImageAttachmentRef, signal: AbortSignal): Promise<ReferenceImage> {
   const scale = Math.min(1, 2048 / Math.max(ref.width, ref.height))
+  const limits = imageLimits(referenceMaxBytes)
   const image = await attachments.readImageRequest(ref, {
     width: Math.max(1, Math.round(ref.width * scale)),
     height: Math.max(1, Math.round(ref.height * scale)),
-    maxBytes: referenceMaxBytes,
+    ...limits,
   }, signal).catch(() => {
     signal.throwIfAborted()
     throw new Error('无法读取参考图，请重新上传 PNG、JPEG 或 WebP 图片。')
@@ -250,7 +252,7 @@ async function readReference(attachments: AttachmentStore, ref: ImageAttachmentR
 }
 
 export function registerImageTool(ctx: Context, baseURL: string, key: () => Promise<string | undefined>,
-  catalog: (key: string) => Promise<PricingRoute[]>, connected: () => boolean) {
+  catalog: (key: string) => Promise<PricingRoute[]>, track: (dispose: () => void) => void) {
   const lifetime = new AbortController()
   const jobs = new Map<string, { owner: string; fingerprint: string; started: number; receipt: JobReceipt; done: Promise<void> }>()
   const digest = (value: string) => createHash('sha256').update(value).digest('hex')
@@ -260,7 +262,7 @@ export function registerImageTool(ctx: Context, baseURL: string, key: () => Prom
     if (requestId) url.searchParams.set('requestId', requestId)
     return url.href
   }
-  ctx.effect(() => () => { lifetime.abort(); jobs.clear() })
+  track(() => { lifetime.abort(); jobs.clear() })
   const output = {
     schema: { type: 'string' as const },
     render: (_args: unknown, value: string) => {
@@ -279,7 +281,7 @@ export function registerImageTool(ctx: Context, baseURL: string, key: () => Prom
       ]
     },
   }
-  ctx.tools.register(defineTool({
+  track(ctx.tools.register(defineTool({
     name: 'guga_image_references',
     description: 'List image attachments uploaded by the user in this DSH session. Read-only and free. Use their IDs '
       + 'in guga_generate_image only when the user asked to use those images. No URLs, file paths, or external uploads.',
@@ -301,8 +303,8 @@ export function registerImageTool(ctx: Context, baseURL: string, key: () => Prom
         id: ref.attachmentId, name: ref.name, width: ref.width, height: ref.height, latest: latest.has(ref.attachmentId),
       })) })
     },
-  }), { when: connected })
-  ctx.tools.register(defineTool({
+  })))
+  track(ctx.tools.register(defineTool({
     name: 'guga_generate_image',
     description: 'Submit one paid text-to-image request with the connected Guga account. First query guga_catalog with '
       + 'kind="image" and follow the image rules for the exact route (group and model). For reference images or edits, '
@@ -376,8 +378,8 @@ export function registerImageTool(ctx: Context, baseURL: string, key: () => Prom
       jobs.set(jobId, { owner, fingerprint, started: now, receipt, done })
       return JSON.stringify(receipt)
     },
-  }), { when: connected })
-  ctx.tools.register(defineTool({
+  })))
+  track(ctx.tools.register(defineTool({
     name: 'guga_image_status',
     description: 'Check a submitted Guga image job and return its image or a usage log receipt. This never generates or '
       + 'charges for a new image. If pending, poll in another tool call. On incomplete delivery, show the request ID '
@@ -404,5 +406,5 @@ export function registerImageTool(ctx: Context, baseURL: string, key: () => Prom
       signal.throwIfAborted()
       return JSON.stringify(job.receipt)
     },
-  }), { when: connected })
+  })))
 }

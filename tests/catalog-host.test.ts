@@ -14,11 +14,16 @@ it('uses the owner refresh endpoint, not picker reads, to populate the shared ho
   const disposers: Array<() => void> = []
   let identity = 'a'
   let owner = true
+  const tools = new Set<string>()
   const context = {
+    tools: { register({ name }: { name: string }) {
+      tools.add(name)
+      return () => tools.delete(name)
+    } },
     emit,
     llm: { registerAdapter: (_: string[], instance: GugaAdapter) => { adapter = instance; return () => {} } },
     credentials: { readRecord: async () => ({ kind: 'grant', payload: { token: identity } }) },
-    inject(deps: string[], mount: (scope: unknown) => void) { if (deps.includes('webServer')) mount(context) },
+    inject(_deps: string[], mount: (scope: unknown) => void) { mount(context) },
     get: () => ({ admit: () => ({ peer: { principal: { kind: owner ? 'owner' : 'guest' } } }) }),
     effect(setup: () => () => void) { disposers.push(setup()) },
     webServer: { register(route: { path: string; handler: Handler }) {
@@ -35,6 +40,8 @@ it('uses the owner refresh endpoint, not picker reads, to populate the shared ho
   vi.stubGlobal('fetch', fetcher)
   apply(context as unknown as Context, { baseURL: 'https://relay.example' })
   await vi.waitFor(() => expect(adapter).toBeDefined())
+  expect(tools.size).toBe(4)
+  expect(tools.has('guga_generate_image')).toBe(true)
   async function refresh(method = 'POST', marker = '1') {
     let status = 0
     let body = ''
@@ -63,4 +70,5 @@ it('uses the owner refresh endpoint, not picker reads, to populate the shared ho
   expect(await adapter.listModels('guga')).toEqual([])
   expect(read).toHaveBeenCalledTimes(2)
   for (const dispose of disposers) dispose()
+  expect(tools.size).toBe(0)
 })
