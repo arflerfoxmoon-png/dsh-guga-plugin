@@ -123,7 +123,7 @@ export function apply(ctx: Context, config: Options): void {
     if (registration === undefined && key) return account.key().then(current => { if (current === key) sync(true) })
   }).catch(() => { if (!disposed) ctx.logger?.warn('Could not read the Guga credential') })
 
-  ctx.inject(['webServer', 'connection'], scope => registerRoutes(scope, account, status, () => updates, async () => {
+  ctx.inject(['webServer', 'connection', 'connection.authentication'], scope => registerRoutes(scope, account, status, () => updates, async () => {
     const key = await account.key()
     if (!key || !registration) throw new GatewayError(401, '请先连接咕嘎账户。')
     await catalog.refresh(key)

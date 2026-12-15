@@ -1,6 +1,6 @@
 {
   "name": "dsh-guga-plugin",
-  "version": "0.3.9",
+  "version": "0.3.10",
   "description": "GUGA relay provider and account console for DeepSeek Harness",
   "license": "MIT",
   "type": "module",
