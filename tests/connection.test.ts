@@ -177,3 +177,31 @@ it.each([200, 404, 429])('prefers Responses on generic GPT routes (HTTP %i)', as
   else expect(await result).toContainEqual(expect.objectContaining({ type: 'block-end', block: { type: 'text', text: 'ok' } }))
   expect(fetcher).toHaveBeenCalledTimes(status === 404 ? 2 : 1)
 })
+
+it.each([
+  [403, 'Account cannot use the requested routing group', 'UNKNOWN_MODEL', 1],
+  [400, 'Invalid X-Guga-Group header', 'UNKNOWN_MODEL', 1],
+  [401, 'Invalid API key', 'AUTH', 0],
+  [403, 'Forbidden', 'INVALID_REQUEST', 0],
+  [403, 'Insufficient quota', 'QUOTA', 0],
+] as const)('handles HTTP %i %s without replaying generation', async (status, message, code, refreshes) => {
+  const routes = parsePricing({
+    data: [{ model_name: 'gpt-6.3-astra', enable_groups: ['GPT-0.12x'], supported_endpoint_types: ['responses'] }],
+    group_refs: { 'GPT-0.12x': '#4' },
+  }, defaultCurrency)
+  const refreshRoutes = vi.fn(async () => routes)
+  const fetcher = vi.fn<typeof fetch>(async (_, init) => {
+    expect(new Headers(init?.headers).get('x-guga-group')).toBe('#4')
+    return Response.json({ error: { message } }, { status })
+  })
+  const adapter = new GugaAdapter({
+    key: async () => fixtureKey, routes: async () => routes, cachedRoutes: () => routes, refreshRoutes,
+    endpoint: () => baseURL, disabled: () => [], meta: () => ({}), antiDegrade: () => false,
+    attachments: () => undefined, fetcher,
+  })
+  await expect(collect(adapter.stream({
+    provider: 'guga', model: routes[0].id, messages: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }],
+  }))).rejects.toMatchObject({ failure: { code, status } })
+  expect(refreshRoutes).toHaveBeenCalledTimes(refreshes)
+  expect(fetcher).toHaveBeenCalledTimes(1)
+})

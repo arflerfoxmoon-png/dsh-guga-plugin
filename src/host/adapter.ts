@@ -8,7 +8,7 @@ import type { Fetch } from './gateway.ts'
 import { modelCaps } from './model-caps.ts'
 import { groupHeaders, type PricingRoute } from './pricing.ts'
 import { prepare, serialize } from './wire-request.ts'
-import { parseStream } from './wire-stream.ts'
+import { parseStream, RoutingGroupError } from './wire-stream.ts'
 
 const compress = promisify(brotliCompress)
 export const GUGA_FILE_GUIDANCE = 'Tokens prefixed with @ are paths the user explicitly referenced. Relative paths resolve from the workspace root; absolute paths identify files or directories on the host. A trailing slash marks a directory: list it when its contents matter. Anything else is a file: use the read tool when its contents are needed, and do not claim to have inspected it before reading. @"..." quotes a path containing spaces.'
@@ -43,6 +43,7 @@ export function wirePath(wire: Wire, model: string) {
 interface Dependencies {
   key(): Promise<string | undefined>
   routes(key?: string): Promise<PricingRoute[]>
+  refreshRoutes?(key: string): Promise<PricingRoute[]>
   cachedRoutes(key?: string): PricingRoute[]
   endpoint(): string
   disabled(): readonly string[]
@@ -115,6 +116,10 @@ export class GugaAdapter extends LlmAdapter {
       }
       yield* parseStream(response, wire, native.model, options.signal)
     } catch (error) {
+      // Refresh metadata only. Never replay a generation on another billing group.
+      if (error instanceof RoutingGroupError && !options.signal?.aborted) {
+        await this.deps.refreshRoutes?.(key).catch(() => undefined)
+      }
       if (error instanceof LlmError || options.signal?.aborted) throw error
       throw new LlmError('咕嘎推理连接中断', 'TRANSPORT')
     }

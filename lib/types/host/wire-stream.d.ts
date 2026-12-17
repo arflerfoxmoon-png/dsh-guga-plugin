@@ -5,6 +5,9 @@ type Event = {
     data: string;
 };
 export declare function events(response: Response, signal?: AbortSignal): AsyncGenerator<Event>;
+export declare class RoutingGroupError extends LlmError {
+    constructor(status: number);
+}
 export declare function failure(status?: number, detail?: string, retry?: string | null): LlmError;
 export declare function checkResponse(response: Response): Promise<void>;
 export declare function parseStream(response: Response, wire: Wire, model: string, signal?: AbortSignal): AsyncGenerator<StreamChunk>;

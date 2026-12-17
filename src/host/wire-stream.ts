@@ -52,8 +52,21 @@ export async function* events(response: Response, signal?: AbortSignal): AsyncGe
   }
 }
 
+export class RoutingGroupError extends LlmError {
+  constructor(status: number) {
+    super('所选分组不可用或无权访问，请刷新模型目录并重新选择分组。', 'UNKNOWN_MODEL', { status })
+  }
+}
+
 export function failure(status?: number, detail = '', retry?: string | null) {
   const hint = detail.toLowerCase()
+  if ((status === 403 && /cannot use the requested routing group|no usable automatic routing groups|package key cannot override its routing group/.test(hint))
+    || (status === 400 && hint.includes('invalid x-guga-group header'))) {
+    return new RoutingGroupError(status)
+  }
+  if (status === 403 && !/quota|insufficient.balance|billing|authentication|unauthenticated|invalid.api.key/.test(hint)) {
+    return new LlmError('请求被拒绝，请检查账号权限及模型访问范围。', 'INVALID_REQUEST', { status })
+  }
   const code: BuiltinLlmFailureCode =
     /context.length|context.window|prompt is too long/.test(hint) ? 'CONTEXT_WINDOW_EXCEEDED'
       : /quota|insufficient.balance|billing/.test(hint) || status === 402 ? 'QUOTA'
