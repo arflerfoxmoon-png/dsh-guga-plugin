@@ -35,6 +35,7 @@ export interface PricingRoute extends ModelRoute {
     groupRef?: string;
     pricing: RoutePricing;
     imageWire?: ImageWire;
+    video?: boolean;
 }
 export declare const defaultCurrency: Currency;
 export declare const yuan: (quota: number, currency: Currency) => number;

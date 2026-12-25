@@ -13,7 +13,7 @@ export type RoutePricing =
   | { kind: 'unavailable' }
 
 export type ImageWire = 'openai-image' | 'gemini-image' | 'gemini-chat-image' | 'novelai-image'
-export interface PricingRoute extends ModelRoute { chatFallback?: boolean; groupRef?: string; pricing: RoutePricing; imageWire?: ImageWire }
+export interface PricingRoute extends ModelRoute { chatFallback?: boolean; groupRef?: string; pricing: RoutePricing; imageWire?: ImageWire; video?: boolean }
 export const defaultCurrency: Currency = { quotaPerUnit: 500_000, exchangeRate: 7.3, displayType: 'CNY' }
 export const yuan = (quota: number, currency: Currency) => quota / currency.quotaPerUnit * currency.exchangeRate
 
@@ -92,10 +92,12 @@ export function parsePricing(body: unknown, currency: Currency): PricingRoute[] 
     const kind = str(row.output_type ?? row.model_type).toLowerCase()
     const endpoints = strings(row.supported_endpoint_types)
     const family = model.toLowerCase().split('/').at(-1) ?? ''
-    const imageWire: ImageWire | undefined = /^nai-diffusion-/.test(family) && endpoints.includes('openai') ? 'novelai-image'
+    const video = family === 'minimax-h3-lh'
+    const imageWire: ImageWire | undefined = /^nai-diffusion-/.test(family) ? 'novelai-image'
+      : /^gemini-nano-banana-/.test(family) ? 'gemini-chat-image'
       : /^gemini-.*-image(?:-|$)/.test(family) ? (endpoints.includes('openai') && !endpoints.includes('gemini') ? 'gemini-chat-image' : 'gemini-image')
       : endpoints.includes('image-generation') || /^gpt-image-/.test(family) ? 'openai-image' : undefined
-    if (!model || (!imageWire && (/^(image|video|audio|embedding|rerank|speech)/.test(kind) ||
+    if (!model || (!video && !imageWire && (/^(image|video|audio|embedding|rerank|speech)/.test(kind) ||
         /(?:^|[/-])(embedding|rerank|whisper|tts|dall-e|midjourney|imagen|sora|veo)(?:[/-]|$)|^gpt-image/i.test(model)))) continue
     const enabled = strings(row.enable_groups)
     const groups = enabled.includes('all') ? Object.keys(refs) : enabled.filter(group => groupRef(refs[group]))
@@ -103,7 +105,7 @@ export function parsePricing(body: unknown, currency: Currency): PricingRoute[] 
     const tags = strings(row.tags)
     const meta = modelCaps(model, tags, readMeta(row))
     const wire = wireFor(model, row.api_style ?? row.wire_protocol, row.supported_endpoint_types)
-    for (const group of !imageWire && hasRefs && autoGroups.some(group => groups.includes(group)) ? [...groups, AUTO_GROUP] : groups) {
+    for (const group of !video && !imageWire && hasRefs && autoGroups.some(group => groups.includes(group)) ? [...groups, AUTO_GROUP] : groups) {
       const auto = group === AUTO_GROUP
       const ratio = numeric(ratios[group])
       const pricing: RoutePricing = auto
@@ -118,7 +120,7 @@ export function parsePricing(body: unknown, currency: Currency): PricingRoute[] 
         description: auto ? autoGroups.filter(g => groups.includes(g)).join(' / ') : str(descriptions[group]),
         chatFallback: wire === 'responses' && !row.api_style && !row.wire_protocol &&
           endpoints.some(key => ['openai', 'chat', 'chat-completions'].includes(key.toLowerCase())),
-        ratio, badge, tags, meta, wire, pricing, imageWire, groupRef: auto ? 'auto' : groupRef(refs[group]),
+        ratio, badge, tags, meta, wire, pricing, imageWire, ...(video && { video }), groupRef: auto ? 'auto' : groupRef(refs[group]),
       })
     }
   }

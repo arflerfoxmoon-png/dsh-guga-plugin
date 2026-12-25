@@ -75,7 +75,7 @@ export class GugaAdapter extends LlmAdapter {
 
   override async listModels(provider: string) {
     const disabled = new Set(this.deps.disabled())
-    return this.deps.cachedRoutes(await this.deps.key()).filter(route => !route.imageWire && !disabled.has(route.model))
+    return this.deps.cachedRoutes(await this.deps.key()).filter(route => !route.video && !route.imageWire && !disabled.has(route.model))
       .map(route => this.modelInfo(provider, route.id, route))
   }
 
@@ -90,7 +90,7 @@ export class GugaAdapter extends LlmAdapter {
     const { group } = splitRoute(options.model)
     const routes = await this.deps.routes(key)
     const route = routes.find(route => route.id === options.model)
-    if (!route || route.imageWire || (group && !route.groupRef)) {
+    if (!route || route.video || route.imageWire || (group && !route.groupRef)) {
       throw new LlmError('该模型或分组已不可用，请重新选择。', 'UNKNOWN_MODEL')
     }
     const wire = route.wire

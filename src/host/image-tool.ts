@@ -19,6 +19,7 @@ type ReferenceImage = { data: Uint8Array; mediaType: 'image/png' | 'image/jpeg' 
 
 function imageRequest(route: PricingRoute, prompt: string, options: ImageOptions, references: readonly ReferenceImage[]) {
   const { model } = route
+  const stream = /^gpt-image-2\.[56]-(flare|sunburst)$/.test(model)
   const { size, ratio, canvas } = imageSettings(route, options)
   const encode = (image: ReferenceImage) => Buffer.from(image.data).toString('base64')
   if (route.imageWire === 'gemini-image') {
@@ -40,7 +41,7 @@ function imageRequest(route: PricingRoute, prompt: string, options: ImageOptions
         messages: [{ role: 'user', content }],
         ...(size && { image_config: { image_size: size, aspect_ratio: ratio } }) } }
   }
-  if (route.imageWire === 'novelai-image') {
+  if (route.imageWire === 'novelai-image' && !references.length) {
     const drawing = { prompt, negative_prompt: options.negative_prompt?.trim() ?? '', size: novelDimensions(size, ratio),
       n_samples: 1, steps: 28, scale: 5, quality: false,
       uc_preset: 'none', seed: randomInt(0x1_0000_0000), sampler: 'k_euler_ancestral', noise_schedule: 'karras', image_format: 'png' }
@@ -56,7 +57,11 @@ function imageRequest(route: PricingRoute, prompt: string, options: ImageOptions
     body.set('model', model)
     body.set('prompt', prompt)
     body.set('n', '1')
-    if (size) body.set('size', size)
+    if (stream) body.set('stream', 'true')
+    if (route.imageWire === 'novelai-image') {
+      body.set('size', novelDimensions(size, ratio).join('x'))
+      if (options.negative_prompt) body.set('negative_prompt', options.negative_prompt)
+    } else if (size) body.set('size', size)
     body.set('response_format', 'b64_json')
     const field = references.length === 1 ? 'image' : 'image[]'
     for (const [index, image] of references.entries()) {
@@ -65,7 +70,7 @@ function imageRequest(route: PricingRoute, prompt: string, options: ImageOptions
     return { path: '/v1/images/edits', body }
   }
   return { path: '/v1/images/generations',
-    body: { model, prompt, n: 1, ...(size && { size }), ...(model.startsWith('gpt-image-') && { response_format: 'b64_json' }) } }
+    body: { model, prompt, n: 1, ...(stream && { stream }), ...(size && { size }), ...(model.startsWith('gpt-image-') && { response_format: 'b64_json' }) } }
 }
 
 async function readResponse(response: Response, limit: number) {
@@ -164,7 +169,7 @@ export async function generateImage(
     method: 'POST', redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(deadline)]),
     headers: {
       ...attributionHeaders(), ...groupHeaders(route.groupRef), authorization: 'Bearer ' + key,
-      ...(!multipart && { 'content-type': 'application/json' }), accept: 'application/json',
+      ...(!multipart && { 'content-type': 'application/json' }), accept: 'application/json, text/event-stream',
       ...(route.imageWire === 'gemini-image' && { 'x-goog-api-key': key }),
     },
     body: multipart ? requestBody : JSON.stringify(requestBody),
@@ -185,7 +190,21 @@ export async function generateImage(
     return { ...result, ...await storeImage(body, attachments, signal) }
   }
   let payload: Record<string, unknown>
-  try { payload = object(JSON.parse(body.toString('utf8'))) }
+  try {
+    const text = body.toString('utf8')
+    if (/^text\/event-stream/i.test(response.headers.get('content-type') ?? '')) {
+      payload = {}
+      for (const frame of text.split(/\r?\n\r?\n/)) {
+        const data = frame.split(/\r?\n/).filter(line => line.startsWith('data:')).map(line => line.slice(5).trim()).join('\n')
+        if (!data || data === '[DONE]' || data === 'ping') continue
+        const item = object(JSON.parse(data))
+        if (item.error || item.type === 'error') throw new Error('Image stream error')
+        if (str(item.type).endsWith('.completed') || /^event:\s*[\w.]+\.completed\s*$/m.test(frame)) {
+          payload = Array.isArray(item.data) ? item : { data: [item] }
+        }
+      }
+    } else payload = object(JSON.parse(text))
+  }
   catch { throw new GatewayError(502, '咕嘎返回了无法读取的生图响应') }
   let deliveryFailed = false
   const downloadSignal = AbortSignal.any([signal, AbortSignal.timeout(45_000)])
@@ -302,6 +321,55 @@ export function registerImageTool(ctx: Context, baseURL: string, key: () => Prom
       return JSON.stringify({ images: [...refs.values()].slice(0, 30).map(ref => ({
         id: ref.attachmentId, name: ref.name, width: ref.width, height: ref.height, latest: latest.has(ref.attachmentId),
       })) })
+    },
+  })))
+  track(ctx.tools.register(defineTool({
+    name: 'guga_generate_video',
+    description: 'Submit one paid MiniMax video using one user-selected image from guga_image_references. Do not retry automatically. Poll guga_video_status with the returned id.',
+    parameters: {
+      route: { type: 'string', required: true, description: 'Exact video route from guga_catalog.' },
+      prompt: { type: 'string', required: true, description: 'Video prompt.' },
+      reference_image_id: { type: 'string', required: true, description: 'One uploaded image ID.' },
+      seconds: { type: 'number', required: true, description: 'Integer duration from 4 to 15 seconds.' },
+      resolution: { type: 'string', required: true, enum: ['480P', '768P'], description: 'Video resolution.' },
+    },
+    output: { schema: { type: 'string' }, render: (_, value) => [{ type: 'text', text: value }] },
+    async execute({ route, prompt, reference_image_id, seconds, resolution }, { signal, agent }) {
+      const token = await key()
+      if (!token) throw new Error('Connect Guga first.')
+      const selected = (await catalog(token)).find(row => row.video && row.id === route)
+      if (!selected?.groupRef || selected.groupRef === 'auto') throw new Error('Invalid video route.')
+      if (!prompt.trim() || !Number.isInteger(seconds) || seconds < 4 || seconds > 15 ||
+          !['480P', '768P'].includes(resolution)) throw new Error('Invalid video parameters.')
+      const ref = userImages(agent?.session.deriveMessages() ?? []).flatMap(messageImages)
+        .find(item => String(item.attachmentId) === reference_image_id)
+      if (!ref) throw new Error('Select a user upload in this session.')
+      const image = await readReference(ctx.attachments, ref, signal)
+      const body = new FormData()
+      body.set('model', selected.model)
+      body.set('prompt', prompt.trim())
+      body.set('seconds', String(seconds))
+      body.set('size', resolution)
+      body.set('input_reference', new Blob([new Uint8Array(image.data)], { type: image.mediaType }), 'reference.' + formats[image.mediaType])
+      const response = await fetch(baseURL + '/v1/videos', { method: 'POST', signal, redirect: 'error', body,
+        headers: { ...attributionHeaders(), ...groupHeaders(selected.groupRef), authorization: 'Bearer ' + token } })
+      if (!response.ok) throw new Error('Video submission HTTP ' + response.status + '. Check usage before retrying.')
+      return JSON.stringify(await response.json())
+    },
+  })))
+  track(ctx.tools.register(defineTool({
+    name: 'guga_video_status',
+    description: 'Check a previously submitted Guga video without submitting a new job.',
+    parameters: { id: { type: 'string', required: true, description: 'Video task ID.' } },
+    output: { schema: { type: 'string' }, render: (_, value) => [{ type: 'text', text: value }] },
+    isConcurrencySafe: () => true,
+    async execute({ id }, { signal }) {
+      const token = await key()
+      if (!token || !/^[a-zA-Z0-9_-]{1,256}$/.test(id)) throw new Error('Invalid video ID or missing account.')
+      const response = await fetch(baseURL + '/v1/videos/' + id, { signal, redirect: 'error',
+        headers: { ...attributionHeaders(), authorization: 'Bearer ' + token } })
+      if (!response.ok) throw new Error('Video status HTTP ' + response.status)
+      return JSON.stringify(await response.json())
     },
   })))
   track(ctx.tools.register(defineTool({

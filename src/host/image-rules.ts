@@ -11,6 +11,7 @@ function gptHighResolution(route: PricingRoute) {
 }
 
 export function imageReferenceLimit(route: PricingRoute) {
+  if (route.imageWire === 'novelai-image' || /^gemini-nano-banana-/.test(route.model)) return 1
   if (route.imageWire === 'openai-image' && /^gpt-image-2(?:$|\.[56]-(?:flare|sunburst)$)/.test(route.model)) return 10
   if ((route.imageWire === 'gemini-image' || route.imageWire === 'gemini-chat-image')
     && /^gemini-(?:3-pro|3\.1-flash)-image(?:-preview)?$/.test(route.model)) return 6
@@ -24,10 +25,11 @@ export function imageRules(route: PricingRoute) {
     : route.imageWire === 'gemini-image' ? '/v1beta/models/{model}:generateContent' : '/v1/chat/completions'
   const common = {
     tool: 'guga_generate_image', statusTool: 'guga_image_status', protocol: route.imageWire,
+    ...(route.model === 'seedream-5.5' && { testing: true }),
     count: 1, promptMaxCharacters: imagePromptLimit, input: maxReferences ? ['text', 'image'] : ['text'], funding: 'wallet',
     referenceImages: maxReferences > 0, editing: maxReferences > 0, maxReferences,
     referenceTool: maxReferences ? 'guga_image_references' : undefined,
-    endpoints: { generate: primary, edit: !maxReferences ? undefined : route.imageWire === 'openai-image' ? '/v1/images/edits' : primary },
+    endpoints: { generate: primary, edit: !maxReferences ? undefined : (route.imageWire === 'openai-image' || route.imageWire === 'novelai-image') ? '/v1/images/edits' : primary },
   } as const
   if (route.imageWire === 'novelai-image') {
     return { ...common, promptStyle: 'Comma-separated visual tags', negativePrompt: true,
@@ -40,7 +42,7 @@ export function imageRules(route: PricingRoute) {
       aspectRatios: flash ? [...commonRatios, '1:4', '4:1', '1:8', '8:1'] : commonRatios, defaultSize: '1K',
       ...(route.imageWire === 'gemini-chat-image' && { geometry: 'Requested; the compatible upstream may choose its own canvas.' }) }
   }
-  if (route.model.startsWith('gpt-image-') && route.group === 'GPT-image2.5-0.12￥/张') {
+  if (route.model.startsWith('gpt-image-') && /^GPT-image(?:2\.5)?-0\.12[\uffe5\u00a5]\/\u5f20$/.test(route.group)) {
     return { ...common, sizes: Object.values(standardSizes), aspectRatios: Object.keys(standardSizes),
       sizeByAspectRatio: standardSizes, defaultSize: standardSizes['1:1'] }
   }

@@ -114,11 +114,50 @@ it.each([
   expect(fetcher).toHaveBeenCalledOnce()
 })
 
-it('rejects a reference on the NovelAI drawing route without sending a paid request', async () => {
+it('rejects two references on the NovelAI drawing route without sending a paid request', async () => {
   const route = routes.find(route => route.model === 'nai-diffusion-5-full')!
   const fetcher = vi.fn<typeof fetch>()
   await expect(generateImage(fetcher, baseURL, 'fixture', [route], { saveImage: vi.fn(), saveFile: vi.fn() },
-    route.id, 'test', new AbortController().signal, {}, undefined, undefined, [{ data: bytes, mediaType: 'image/png' }]))
+    route.id, 'test', new AbortController().signal, {}, undefined, undefined, [{ data: bytes, mediaType: 'image/png' }, { data: bytes, mediaType: 'image/png' }]))
     .rejects.toThrow('不支持')
   expect(fetcher).not.toHaveBeenCalled()
+})
+
+it.each(novel)('sends %s edits as multipart and preserves negative prompts', async model => {
+  const route = routes.find(row => row.model === model)!
+  const fetcher = vi.fn<typeof fetch>(async () => Response.json({ data: [{ b64_json: png }] }))
+  await generateImage(fetcher, baseURL, 'fixture', [route], {
+    saveImage: vi.fn(async () => ({ bytes: bytes.length }) as never), saveFile: vi.fn(),
+  }, route.id, 'edit', new AbortController().signal, { negative_prompt: 'dogs' }, undefined, undefined,
+  [{ data: bytes, mediaType: 'image/png' }])
+  const [url, init] = fetcher.mock.calls[0]!
+  expect(url).toBe(baseURL + '/v1/images/edits')
+  const form = init!.body as FormData
+  expect(form.get('image')).toBeInstanceOf(Blob)
+  expect(form.get('negative_prompt')).toBe('dogs')
+  expect(form.get('size')).toBe('1024x1024')
+})
+
+it('separates video, banana references and current GPT sizes from chat', () => {
+  const group = 'GPT-image-0.12￥/张'
+  const rows = parsePricing({ data: [
+    ...models(['minimax-h3-lh'], ['openai-video'], [group]),
+    ...models(['gemini-nano-banana-3', 'gpt-image-2.6-flare'], ['image-generation'], [group]),
+  ], group_refs: { [group]: '#1' } }, defaultCurrency)
+  expect(catalogPage(rows, { kind: 'chat' }).total).toBe(0)
+  expect(catalogPage(rows, { kind: 'video' }).models).toMatchObject([{ video: { tool: 'guga_generate_video' } }])
+  expect(catalogPage(rows, { model: 'banana' }).models).toMatchObject([{ image: { referenceImages: true } }])
+  expect(catalogPage(rows, { model: 'flare' }).models).toMatchObject([{ image: { defaultSize: '1024x1024' } }])
+})
+
+it.each(['flare', 'sunburst'])('reads %s final SSE image after a heartbeat', async suffix => {
+  const route = routes.find(row => row.model === 'gpt-image-2.6-' + suffix)!
+  const fetcher = vi.fn<typeof fetch>(async () => new Response(
+    ': ping\n\ndata: {"type":"image_generation.partial_image","b64_json":"bad"}\n\ndata: {"type":"image_generation.completed","b64_json":"' + png + '"}\n\ndata: [DONE]\n\n',
+    { headers: { 'content-type': 'text/event-stream' } }))
+  await generateImage(fetcher, baseURL, 'fixture', [route], {
+    saveImage: vi.fn(async () => ({ bytes: bytes.length }) as never), saveFile: vi.fn(),
+  }, route.id, 'draw', new AbortController().signal)
+  expect(JSON.parse(String(fetcher.mock.calls[0]![1]!.body)).stream).toBe(true)
+  expect(fetcher).toHaveBeenCalledOnce()
 })

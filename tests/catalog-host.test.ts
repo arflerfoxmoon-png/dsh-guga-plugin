@@ -40,7 +40,9 @@ it('uses the owner refresh endpoint, not picker reads, to populate the shared ho
   vi.stubGlobal('fetch', fetcher)
   apply(context as unknown as Context, { baseURL: 'https://relay.example' })
   await vi.waitFor(() => expect(adapter).toBeDefined())
-  expect(tools.size).toBe(4)
+  expect(tools.size).toBe(6)
+  expect(tools.has('guga_generate_video')).toBe(true)
+  expect(tools.has('guga_video_status')).toBe(true)
   expect(tools.has('guga_generate_image')).toBe(true)
   async function refresh(method = 'POST', marker = '1') {
     let status = 0
