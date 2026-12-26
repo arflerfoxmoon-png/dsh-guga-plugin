@@ -5,6 +5,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-model-selection/client'
 import type { SlotCore } from '@deepseek-ai/dsh-client-ui-slots'
 import { GugaConnection } from './connection.tsx'
+import { Emblem } from './components.tsx'
 import { mountModelOverride } from './model-compat.ts'
 import { ModelMenu } from './model-menu.tsx'
 import { DISPLAY_NAME } from '../protocol.ts'
@@ -13,13 +14,19 @@ export const inject = ['slots']
 
 export function apply(ctx: Context): void {
   const slots = ctx.get('slots') as Pick<SlotCore, 'register'> & {
-    inject(slot: 'settings.section', mount: () => () => void): void
+    inject(slot: 'settings.section' | 'settings.section.icon', mount: () => () => void): void
   }
   slots.inject('settings.section', () => slots.register({
     name: 'settings.section', id: 'guga', order: -5, label: DISPLAY_NAME,
   }, GugaConnection))
+  // Earlier shells have only the section slot and keep their default glyph.
+  slots.inject('settings.section.icon', () => slots.register({
+    name: 'settings.section.icon', id: 'guga',
+  }, Emblem))
 
-  ctx.inject(['slots', 'modelDirectories', 'sessions'], scope => {
+  // Cordis 4.0 resolves directoryFor() in the caller's scope. The legacy
+  // directory reads remote.session there even before the first selection.
+  ctx.inject(['slots', 'modelDirectories', 'sessions', 'remote', 'remote.session'], scope => {
     const slots = scope.get('slots') as SlotCore & {
       inject(slot: 'conversation.input.model', mount: () => () => void): void
     }

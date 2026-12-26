@@ -1,16 +1,110 @@
 import { readFile, mkdir } from 'node:fs/promises'
+import assert from 'node:assert/strict'
 import { basename, resolve } from 'node:path'
 import { chromium } from 'playwright'
 import { build } from 'vite'
 
 const output = resolve('.preview-shots')
 const built = resolve(output, 'site')
+const { version } = JSON.parse(await readFile('package.json', 'utf8'))
+const account = {
+  connected: true, baseURL: 'https://api.gugugagaapi.xyz',
+  wallet: {
+    username: 'relay.operator', balance: 115.3, used: 558.54, requests: 58381,
+    packages: [
+      { id: 'holiday', name: '圣诞生图套餐', meter: 'images', remaining: 36, total: 50, expiry: '2026-12-28' },
+      { id: 'base', name: '基础生图套餐', meter: 'images', status: 'expired', expiry: '2026-11-27' },
+    ],
+    subscriptions: [],
+  },
+  update: { enabled: false, current: version },
+}
+
+async function checkSettings(page, colorScheme, width) {
+  const controls = page.getByRole('region', { name: '插件更新' })
+  const toggle = controls.getByRole('switch', { name: '自动更新' })
+  const check = controls.getByRole('button', { name: '检查更新' })
+  const screenshot = state => page.locator('.guga').screenshot({
+    path: resolve(output, `${state}-${colorScheme}-${width}.png`), animations: 'disabled',
+  })
+  const update = { ...account.update }
+  const actions = []
+  const available = '0.4.0'
+  const checking = Promise.withResolvers()
+  await page.route(/\/guga\/(enableUpdates|disableUpdates|checkUpdate|installUpdate)$/, async route => {
+    const request = route.request()
+    const action = new URL(request.url()).pathname.split('/').at(-1)
+    actions.push([action, request.method(), request.headers()['x-dsh-guga']])
+    if (action === 'enableUpdates' || action === 'disableUpdates') {
+      update.enabled = action === 'enableUpdates'
+      update.message = '已是最新正式版'
+    } else if (action === 'checkUpdate') {
+      await checking.promise
+      update.available = available
+      update.message = '发现新版本 v' + available
+    } else {
+      update.available = undefined
+      update.installed = available
+      update.message = '已安装 v' + available + '，重启 DSH 后生效'
+    }
+    await route.fulfill({ json: { ...account, update } })
+  })
+  await page.goto('https://guga.preview/')
+  await toggle.waitFor()
+  assert.equal(await toggle.isChecked(), false)
+  assert.equal(await page.locator('progress').getAttribute('value'), '72')
+  assert.equal(await page.getByText('已过期').count(), 1)
+  const hint = await controls.locator('small').boundingBox()
+  const versionBox = await controls.locator('.guga-version').boundingBox()
+  assert.equal(hint.y < versionBox.y, width <= 420)
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false)
+  await screenshot('account')
+  await page.route('**/guga/enableUpdates', route => route.fulfill({
+    status: 503, json: { message: '插件管理服务暂不可用。' },
+  }), { times: 1 })
+  await toggle.click()
+  await page.getByRole('alert').filter({ hasText: '插件管理服务暂不可用。' }).waitFor()
+  assert.equal(await toggle.isChecked(), false)
+  await toggle.press('Space')
+  await controls.getByText('已是最新正式版').waitFor()
+  assert.equal(await toggle.isChecked(), true)
+  await screenshot('enabled')
+  await toggle.click()
+  await page.getByRole('switch', { checked: false, disabled: false }).waitFor()
+  await check.click()
+  await controls.getByRole('button', { name: '检查中…', disabled: true }).waitFor()
+  assert.equal(await toggle.isDisabled(), true)
+  checking.resolve()
+  const install = controls.getByRole('button', { name: '安装 v' + available })
+  await install.waitFor()
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false)
+  await screenshot('available')
+  await install.click()
+  await controls.getByText(/重启 DSH 后生效/).waitFor()
+  await controls.getByText(/运行中版本/).waitFor()
+  assert.equal(await controls.getByRole('button').count(), 0)
+  assert.deepEqual(actions, ['enableUpdates', 'disableUpdates', 'checkUpdate', 'installUpdate']
+    .map(action => [action, 'POST', '1']))
+  await screenshot('installed')
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false)
+  // Some old installations serve the shell instead of the missing JSON route.
+  await page.route('**/guga/status', route => route.fulfill({ contentType: 'text/html', body: '<html></html>' }), { times: 1 })
+  await page.reload()
+  await page.getByRole('alert').filter({ hasText: '重启 DSH' }).waitFor()
+  await page.route('**/guga/status', route => route.fulfill({ json: {
+    connected: false, baseURL: account.baseURL, update: { ...account.update, supported: false },
+  } }), { times: 1 })
+  await page.getByRole('button', { name: '重试' }).click()
+  await page.getByText(/请手动安装新版插件/).waitFor()
+  assert.equal(await toggle.count(), 0)
+  assert.equal(await check.count(), 0)
+}
 await mkdir(output, { recursive: true })
 await build({ root: 'preview', build: { outDir: built, emptyOutDir: false } })
 const browser = await chromium.launch({ executablePath: process.env.GUGA_PREVIEW_CHROMIUM })
 try {
   for (const colorScheme of ['light', 'dark']) {
-    for (const width of [1100, 420]) {
+    for (const width of [564, 421, 390, 320]) {
       const page = await browser.newPage({ viewport: { width, height: 900 }, colorScheme })
       const errors = []
       let refreshes = 0
@@ -19,6 +113,7 @@ try {
       page.on('pageerror', error => errors.push(error.message))
       await page.route('https://guga.preview/**', async route => {
         const pathname = new URL(route.request().url()).pathname
+        if (pathname === '/guga/status') return route.fulfill({ json: account })
         if (pathname === '/guga/refreshModels') {
           if (route.request().method() !== 'POST' || route.request().headers()['x-dsh-guga'] !== '1') {
             errors.push('Refresh must use the protected POST route')
@@ -30,9 +125,7 @@ try {
         const file = pathname.startsWith('/assets/') ? resolve(built, 'assets', basename(pathname)) : resolve(built, 'index.html')
         await route.fulfill({ path: file, body: await readFile(file) })
       })
-      await page.goto('https://guga.preview/')
-      await page.locator('.guga').waitFor()
-      await page.screenshot({ path: resolve(output, `account-${colorScheme}-${width}.png`), fullPage: true })
+      await checkSettings(page, colorScheme, width)
       await page.goto('https://guga.preview/?models')
       const trigger = page.getByRole('button', { name: /^模型：/ })
       await trigger.click()

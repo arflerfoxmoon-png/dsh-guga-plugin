@@ -21,14 +21,26 @@ export function dateText(value: unknown, dateOnly = false) {
 function passes(data: unknown, currency: Currency, fallback: string): Pass[] {
   return array(data).map((item, index) => {
     const row = { ...object(item), ...object(object(item).subscription), ...object(object(item).package) }
-    const total = count(row.total_quota, row.quota_total, row.amount_total, row.total)
-    const used = count(row.used_quota, row.amount_used)
-    const remaining = count(row.remaining_quota, row.quota_remaining, row.remaining, row.remain_quota)
+    // The wallet endpoint reports package amounts in the plan's own unit.
+    // Older quota fields and subscriptions are denominated in site credits.
+    const meter = row.meter ?? row.meter_mode
+    const unit = meter === 'images' || meter === 'requests' || meter === 'base_quota' ? meter
+      : row.total_amount != null || row.remain_amount != null ? 'units' : 'base_quota'
+    const total = count(row.total_amount, row.total_quota, row.quota_total, row.quota_limit, row.amount_total, row.total)
+    const used = count(row.used_amount, row.used_quota, row.quota_used, row.amount_used)
+    const remaining = count(row.remain_amount, row.remaining_quota, row.quota_remaining, row.remaining, row.remain_quota)
       ?? (used !== undefined && total !== undefined ? Math.max(0, total - used) : undefined)
+    const end = row.expires_at ?? row.expired_time ?? row.end_time ?? row.expiry
+    const timestamp = numeric(end)
+    const endMs = timestamp === undefined ? Date.parse(str(end))
+      : timestamp < 1e12 ? timestamp * 1000 : timestamp
+    const expired = row.status === 'expired' || (endMs > 0 && endMs <= Date.now())
     return {
       id: String(row.id ?? index), name: str(row.name ?? row.title ?? row.plan_name) || fallback,
-      remaining: amount(remaining, currency), total: amount(total, currency),
-      expiry: dateText(row.expires_at ?? row.expired_time ?? row.end_time ?? row.expiry, true) || undefined,
+      meter: unit, status: row.status === 'stopped' ? 'stopped' : expired ? 'expired' : 'active',
+      expiry: dateText(timestamp ?? end, true) || undefined,
+      remaining: unit === 'base_quota' ? amount(remaining, currency) : remaining,
+      total: unit === 'base_quota' ? amount(total, currency) : total,
     }
   })
 }

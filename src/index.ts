@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { Updates, type Manager } from './host/updates.ts'
 import type { Context } from '@deepseek-ai/cordis'
+import { API_REMOTE_FORWARDED_EVENTS } from '@deepseek-ai/dsh-api-remotes'
 import { credentialKey } from '@deepseek-ai/dsh-credentials'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import type {} from '@deepseek-ai/dsh-attachment'
@@ -19,6 +20,7 @@ import { registerRoutes } from './host/routes.ts'
 
 export const name = 'guga'
 export const inject = ['llm', 'credentials']
+const version: string = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version
 
 export const Config = z.object({ baseURL: z.string().default(BASE_URL) })
 export interface Options { baseURL: string }
@@ -29,16 +31,20 @@ export function apply(ctx: Context, config: Options): void {
   const credential = credentialKey('dsh-guga-plugin', 'site-' + siteId)
   let registration: AdapterRegistrationHandle | undefined
   let disposed = false
+  const forwardsModels = API_REMOTE_FORWARDED_EVENTS.some(({ event }) => event === 'llm/models-updated')
   const catalog = new Catalog(baseURL, fetch, undefined, () => {
-    if (!disposed && registration) ctx.emit('llm/models-updated', PROVIDER)
+    if (disposed || !registration) return
+    // 0.2.0/0.2.1 only reload their shared directory on adapter changes.
+    // Replacing our own routes publishes one atomic llm/adapters-updated.
+    if (forwardsModels) ctx.emit('llm/models-updated', PROVIDER)
+    else registration.replace([PROVIDER])
   })
   let updates: Updates | undefined
   ctx.inject(['profileContext', 'pluginManager'], scope => {
     const profile = scope.get('profileContext') as { dir: string }
     const manager = scope.get('pluginManager') as Manager
     if (!profile?.dir || typeof manager?.installBundle !== 'function') return
-    const current = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version
-    const service = new Updates(profile.dir, current, manager)
+    const service = new Updates(profile.dir, version, manager)
     updates = service
     const stop = service.start()
     scope.effect(() => () => { stop(); if (updates === service) updates = undefined })
@@ -100,7 +106,7 @@ export function apply(ctx: Context, config: Options): void {
   async function status(): Promise<Status> {
     const key = await account.key()
     const result: Status = {
-      update: await updates?.snapshot(),
+      update: updates ? await updates.snapshot() : { current: version, enabled: false, supported: false },
       baseURL, directEndpoint: DIRECT_ENDPOINT, directLink: false,
       customEndpoint: { enabled: false, url: '' }, antiDegrade: false,
       connected: !!key, device: account.pending, authError: account.authError,
@@ -124,7 +130,9 @@ export function apply(ctx: Context, config: Options): void {
     if (registration === undefined && key) return account.key().then(current => { if (current === key) sync(true) })
   }).catch(() => { if (!disposed) ctx.logger?.warn('Could not read the Guga credential') })
 
-  ctx.inject(['webServer', 'connection', 'connection.authentication'], scope => registerRoutes(scope, account, status, () => updates, async () => {
+  // 0.2 authenticates inside connection. Only 0.3 provides connection.authentication
+  // and its webServer passes the admitted peer directly to each protected handler.
+  ctx.inject(['webServer', 'connection'], scope => registerRoutes(scope, account, status, () => updates, async () => {
     const key = await account.key()
     if (!key || !registration) throw new GatewayError(401, '请先连接咕嘎账户。')
     await catalog.refresh(key)

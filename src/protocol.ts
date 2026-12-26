@@ -52,9 +52,11 @@ export interface DeviceCode {
 export interface Pass {
   id: string
   name: string
+  meter?: 'images' | 'requests' | 'base_quota' | 'units'
   remaining?: number
   total?: number
   expiry?: string
+  status?: 'active' | 'expired' | 'stopped'
 }
 export interface Wallet {
   username?: string
@@ -67,6 +69,7 @@ export interface Wallet {
 export interface UpdateState {
   current: string
   enabled: boolean
+  supported?: boolean
   available?: string
   installed?: string
   message?: string

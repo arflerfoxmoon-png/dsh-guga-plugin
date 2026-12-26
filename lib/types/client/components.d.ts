@@ -5,7 +5,9 @@ export declare function Heading({ english, title, children }: {
     title: string;
     children?: ReactNode;
 }): import("react").JSX.Element;
-export declare function Emblem(): import("react").JSX.Element;
+export declare function Emblem({ size }: {
+    size?: number;
+}): import("react").JSX.Element;
 export declare function Metrics({ items, large }: {
     items: [string, string][];
     large?: boolean;

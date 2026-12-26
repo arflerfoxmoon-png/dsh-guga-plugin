@@ -11,13 +11,16 @@ export function AccountPanel({ status, controls }: { status: Status; controls?: 
   const wallet = status.wallet
   return <section className="guga-panel guga-account">
     <Heading english="ACCOUNT & WALLET" title="账户与余额">
-      <span><i className="guga-dot" data-active={status.connected}/>{wallet?.username ?? (status.connected ? '已连接' : '未连接')}</span>
+      <span className="guga-identity"><i className="guga-dot" data-active={status.connected}/>
+        {wallet?.username ?? (status.connected ? '已连接' : '未连接')}
+      </span>
     </Heading>
     {status.connected && <Metrics large items={[
       ['可用余额', valueMoney(wallet?.balance)], ['累计消耗', valueMoney(wallet?.used)],
       ['请求数', valueNumber(wallet?.requests)],
     ]}/>}
-    {wallet?.packages.map(pass => <PassStrip key={pass.id} pass={pass}/>)}
+    {wallet?.packages?.map(pass => <PassStrip key={pass.id} pass={pass}/>)}
+    {wallet?.subscriptions?.map(pass => <PassStrip key={'subscription-' + pass.id} pass={pass}/>)}
     {controls}
   </section>
 }

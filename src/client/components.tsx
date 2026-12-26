@@ -8,10 +8,9 @@ export function Heading({ english, title, children }: { english: string; title: 
   </div>
 }
 
-export function Emblem() {
-  return <svg aria-hidden="true" viewBox="0 0 40 40" width="40" height="40">
-    <path fill="currentColor" d="M0 0h40v31l-9 9H0z"/>
-    <path fill="var(--guga-ink-invert)" d="M11 10h19v5H15v10h10v-4h-5v-4h10v10l-4 4H10V12z"/>
+export function Emblem({ size = 16 }: { size?: number }) {
+  return <svg aria-hidden="true" viewBox="0 0 40 40" width={size} height={size}>
+    <path fill="currentColor" fillRule="evenodd" d="M2 2h36v28l-8 8H2z M11 10h19v5H15v10h10v-4h-5v-4h10v10l-4 4H10V12z"/>
   </svg>
 }
 
@@ -25,13 +24,19 @@ export const valueMoney = (value?: number) => value === undefined ? '—' : mone
 export const valueNumber = (value?: number) => value === undefined ? '—' : number(value)
 
 export function PassStrip({ pass }: { pass: Pass }) {
-  const ratio = pass.remaining !== undefined && pass.total
+  const inactive = pass.status === 'stopped' ? '已停用' : pass.status === 'expired' ? '已过期' : undefined
+  const ratio = pass.remaining !== undefined && pass.total !== undefined && pass.total > 0
     ? Math.min(100, Math.max(0, pass.remaining / pass.total * 100)) : undefined
-  return <div className="guga-pass">
-    <div><strong>{pass.name}</strong>{pass.expiry && <small>到期 {pass.expiry}</small>}</div>
-    <div>
-      <span className="guga-num">{valueMoney(pass.remaining)} / {valueMoney(pass.total)}</span>
-      {ratio !== undefined && <progress value={ratio} max={100} aria-label={pass.name + '剩余额度'}/>}
+  const format = !pass.meter || pass.meter === 'base_quota' ? money : number
+  const unit = pass.meter === 'images' ? ' 标准张' : pass.meter === 'requests' ? ' 次' : ''
+  return <div className="guga-pass" data-inactive={!!inactive}>
+    <div className="guga-pass-info">
+      <strong>{pass.name}</strong>
+      {pass.expiry && <small>{pass.expiry} 到期</small>}
     </div>
+    {inactive ? <small>{inactive}</small> : pass.remaining !== undefined ? <div className="guga-pass-balance">
+      <span>剩余 <span className="guga-num">{format(pass.remaining)}{pass.total !== undefined && ' / ' + format(pass.total)}</span>{unit}</span>
+      {ratio !== undefined && <progress value={ratio} max={100} aria-label={pass.name + '剩余额度'}/>}
+    </div> : pass.total !== undefined && <small>总额 {format(pass.total)}{unit}</small>}
   </div>
 }

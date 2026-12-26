@@ -3,14 +3,21 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { GugaAdapter } from '../src/host/adapter.ts'
 import { apply } from '../src/index.ts'
 
+const events = vi.hoisted(() => [] as Array<{ event: string }>)
+vi.mock('@deepseek-ai/dsh-api-remotes', () => ({ API_REMOTE_FORWARDED_EVENTS: events }))
+
 afterEach(() => { vi.unstubAllGlobals() })
 
-it('uses the owner refresh endpoint, not picker reads, to populate the shared host directory', async () => {
+it.each([false, true])('populates the directory on explicit refresh, forwards models-updated: %s', async forwardsModels => {
+  events.length = 0
+  events.push({ event: 'llm/adapters-updated' })
+  if (forwardsModels) events.push({ event: 'llm/models-updated' })
   let adapter!: GugaAdapter
   type Handler = (req: { method: string; headers: Record<string, string> },
     res: { writeHead(status: number): void; end(body: string): void }) => Promise<void>
   let handler!: Handler
   const emit = vi.fn()
+  const replace = vi.fn()
   const disposers: Array<() => void> = []
   let identity = 'a'
   let owner = true
@@ -21,7 +28,10 @@ it('uses the owner refresh endpoint, not picker reads, to populate the shared ho
       return () => tools.delete(name)
     } },
     emit,
-    llm: { registerAdapter: (_: string[], instance: GugaAdapter) => { adapter = instance; return () => {} } },
+    llm: { registerAdapter: (_: string[], instance: GugaAdapter) => {
+      adapter = instance
+      return Object.assign(() => {}, { replace })
+    } },
     credentials: { readRecord: async () => ({ kind: 'grant', payload: { token: identity } }) },
     inject(_deps: string[], mount: (scope: unknown) => void) { mount(context) },
     get: () => ({ admit: () => ({ peer: { principal: { kind: owner ? 'owner' : 'guest' } } }) }),
@@ -64,7 +74,13 @@ it('uses the owner refresh endpoint, not picker reads, to populate the shared ho
   })).mockResolvedValueOnce(new Response(null, { status: 502 }))
   const ok = { status: 200, body: { ok: true } }
   expect(await Promise.all([refresh(), refresh()])).toEqual([ok, ok])
-  expect(emit).toHaveBeenCalledWith('llm/models-updated', 'guga')
+  if (forwardsModels) {
+    expect(emit).toHaveBeenCalledWith('llm/models-updated', 'guga')
+    expect(replace).not.toHaveBeenCalled()
+  } else {
+    expect(emit).not.toHaveBeenCalled()
+    expect(replace).toHaveBeenCalledExactlyOnceWith(['guga'])
+  }
   expect(read).toHaveBeenCalledTimes(1)
   expect((await refresh()).status).toBe(502)
   expect(await adapter.listModels('guga')).toMatchObject([{ id: 'fast::test-model' }])

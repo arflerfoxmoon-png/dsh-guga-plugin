@@ -1,30 +1,82 @@
-import { useEffect, useState } from 'react'
-import type { Status } from '../protocol.ts'
+import { useEffect, useId, useState } from 'react'
+import type { Status, UpdateState } from '../protocol.ts'
 import { refreshModels } from './refresh-models.ts'
 import { GugaSection } from './GugaSection.tsx'
 
-type Action = 'authorize' | 'cancel' | 'open' | 'logout' | 'checkUpdate' | 'installUpdate' | 'enableUpdates' | 'disableUpdates'
+type UpdateAction = 'checkUpdate' | 'installUpdate' | 'enableUpdates' | 'disableUpdates'
+type Action = 'authorize' | 'cancel' | 'open' | 'logout' | UpdateAction
+type Busy = Action | 'refresh' | undefined
+
+function validEndpoint(value: unknown) {
+  if (typeof value !== 'string') return false
+  try { return ['https:', 'http:'].includes(new URL(value).protocol) }
+  catch { return false }
+}
 
 async function request(action?: Action): Promise<Status> {
   const response = await fetch('/guga/' + (action ?? 'status'), {
     method: action ? 'POST' : 'GET',
-    credentials: 'same-origin',
+    credentials: 'same-origin', redirect: 'error',
     headers: { 'x-dsh-guga': '1', accept: 'application/json' },
   })
-  const body = await response.json().catch(() => ({}))
-  if (!response.ok) throw new Error(body.message ?? '无法读取咕嘎连接状态。')
+  const body = await response.json().catch(() => null)
+  if (!response.ok) throw new Error(body?.message || '无法读取咕嘎连接状态。')
+  // A host without the plugin routes may serve its SPA fallback with HTTP 200.
+  if (typeof body?.connected !== 'boolean' || !validEndpoint(body.baseURL)) {
+    throw new Error('未收到咕嘎插件的连接状态。请确认插件已启用并重启 DSH。')
+  }
   return body
+}
+
+function UpdateControls({ update, busy, act }: {
+  update: UpdateState; busy: Busy; act: (action: UpdateAction) => Promise<void>
+}) {
+  const hint = useId()
+  const version = <span className="guga-version">{update.installed ? '运行中版本' : '当前版本'} <span className="guga-num">v{update.current}</span></span>
+  if (update.supported === false) return <div className="guga-updates">
+    {version}
+    <small>此版本的 DSH 不支持插件内更新，请手动安装新版插件。</small>
+  </div>
+  const checking = busy === 'checkUpdate'
+  const installing = busy === 'installUpdate'
+  const enabled = busy === 'enableUpdates' || (busy !== 'disableUpdates' && update.enabled)
+  const message = busy === 'enableUpdates' ? '正在开启自动更新并检查正式版…'
+    : busy === 'disableUpdates' ? '正在关闭自动更新…'
+    : checking ? '正在检查 GitHub 正式版…'
+    : installing ? '正在安装 v' + update.available + '…' : update.message
+  return <section className="guga-updates" aria-label="插件更新">
+    <div className="guga-update-row">
+      <label className="guga-switch">
+        自动更新
+        <input type="checkbox" role="switch" checked={enabled} disabled={!!busy} aria-describedby={hint}
+          onChange={e => void act(e.target.checked ? 'enableUpdates' : 'disableUpdates')}/>
+      </label>
+      <small id={hint}>自动安装 GitHub 正式版，不会重启 DSH。</small>
+      <div className="guga-update-actions">
+        {version}
+        {!update.installed && <button type="button" disabled={!!busy} onClick={() => void act('checkUpdate')}>
+          {checking ? '检查中…' : '检查更新'}
+        </button>}
+      </div>
+    </div>
+    <div className="guga-update-result" role="status">
+      {message && <span>{message}</span>}
+      {update.available && !update.installed && <button type="button" className="guga-primary" disabled={!!busy}
+        onClick={() => void act('installUpdate')}>{installing ? '安装中…' : '安装 v' + update.available}</button>}
+    </div>
+  </section>
 }
 
 export function GugaConnection() {
   const [status, setStatus] = useState<Status>()
   const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
+  const [action, setAction] = useState<Busy>()
+  const busy = !!action
   const [copied, setCopied] = useState(false)
   const [reload, setReload] = useState(0)
   const [notice, setNotice] = useState('')
   async function refresh() {
-    setBusy(true)
+    setAction('refresh')
     setError('')
     setNotice('')
     try {
@@ -33,7 +85,7 @@ export function GugaConnection() {
     } catch (error) {
       setError(error instanceof Error ? error.message : '刷新失败，请稍后重试。')
     } finally {
-      setBusy(false)
+      setAction(undefined)
     }
   }
   const pending = status?.device
@@ -60,7 +112,7 @@ export function GugaConnection() {
   }, [status?.connected, pending?.userCode, busy, reload])
 
   async function act(action: Action) {
-    setBusy(true)
+    setAction(action)
     setError('')
     setCopied(false)
     try {
@@ -69,7 +121,7 @@ export function GugaConnection() {
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : '操作失败，请重试。')
     } finally {
-      setBusy(false)
+      setAction(undefined)
     }
   }
 
@@ -98,26 +150,21 @@ export function GugaConnection() {
       <a href={pending.url} target="_blank" rel="noreferrer">授权页链接</a>
       <small role="status">正在等待咕嘎站点确认…</small>
     </> : status.connected ? <>
-      <p>已接入 DSH。在模型选择器中选择「咕嘎 API」下的模型与分组。</p>
-      <div className="guga-actions">
-      <button type="button" disabled={busy} onClick={() => void refresh()}>刷新模型目录</button>
-      <button type="button" disabled={busy} onClick={() => void act('logout')}>断开连接</button>
-    </div>
-    {notice && <small role="status">{notice}</small>}
+      <div className="guga-actions guga-account-actions">
+        <button type="button" disabled={busy} onClick={() => void refresh()}>
+          {action === 'refresh' ? '刷新中…' : '刷新模型目录'}
+        </button>
+        <button type="button" className="guga-disconnect" disabled={busy} onClick={() => void act('logout')}>
+          {action === 'logout' ? '正在断开…' : '断开连接'}
+        </button>
+      </div>
+      <small role="status">{notice || '先刷新目录，再到「咕嘎 API」选择模型和分组。'}</small>
     </> : <>
       <p>使用咕嘎账号在站点网页完成设备授权。</p>
       <div><button type="button" className="guga-primary" disabled={busy} onClick={() => void act('authorize')}>连接咕嘎账号</button></div>
     </>}
-    {status.update && !pending && <div>
-      <div className="guga-actions">
-        <label><input type="checkbox" checked={status.update.enabled} disabled={busy}
-          onChange={e => void act(e.target.checked ? 'enableUpdates' : 'disableUpdates')}/> 自动更新</label>
-        <small>v{status.update.current}</small>
-        <button type="button" disabled={busy || !!status.update.installed} onClick={() => void act('checkUpdate')}>检查更新</button>
-        {status.update.available && <button type="button" disabled={busy} onClick={() => void act('installUpdate')}>安装 v{status.update.available}</button>}
-      </div>
-      <small role="status">{status.update.message ?? '开启后将自动安装 GitHub 正式版，不会自动重启 DSH。'}</small>
-    </div>}
-    {(error || status.authError || status.accountError) && <p role="alert">{error || status.authError || status.accountError}</p>}
+    {(status.authError || status.accountError) && <p role="alert">{status.authError || status.accountError}</p>}
+    {status.update && !pending && <UpdateControls update={status.update} busy={action} act={act}/>}
+    {error && <p role="alert">{error}</p>}
   </div>}/>
 }

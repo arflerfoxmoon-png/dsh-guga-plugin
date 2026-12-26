@@ -24,6 +24,7 @@ export declare class Updates {
     snapshot(): Promise<{
         current: string;
         enabled: boolean;
+        supported?: boolean;
         available?: string;
         installed?: string;
         message?: string;
