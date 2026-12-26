@@ -2,6 +2,10 @@
 
 在对话输入框打开模型选择器，依次选择「咕嘎 API → 系列 → 模型 → 分组」。同名模型在不同分组是独立路由。搜索框也可直接按模型名、分组名或倍率查找。
 
+**0.3.15** 改进了 Responses 流式请求的错误提示。失败时可用提示中的请求 ID 在咕嘎「使用日志 → 通用日志」核对单笔记录。插件只显示已识别的错误码，不转述上游原始报错。
+
+收到部分输出或非零用量后，插件会阻止 DSH 默认策略因临时服务错误再次提交本轮请求。自定义的强制重试策略仍可能重发。上游报告用量时，插件会将其传给 DSH，实际扣费以站点记录为准。流提前结束或工具参数不完整时，不会将工具调用标为成功。
+
 **0.3.14** 在「设置 → 咕嘎 API」新增「刷新余额」。钱包服务暂时不可用时，插件会标明可用数据的来源和时间。检查插件更新不再等待余额查询，热更新成功后也能正确显示新版本。
 
 **0.3.13** 修复了部分旧版 DSH 无法读取设置、刷新后模型目录仍为空的问题。设置页将自动更新开关与版本检查分开显示。套餐按标准张、次数或金额显示剩余量，并标注已过期或已停用的套餐。
@@ -57,13 +61,13 @@
 发布包地址
 
 ```text
-https://github.com/arflerfoxmoon-png/dsh-guga-plugin/releases/download/v0.3.14/dsh-guga-plugin-0.3.14.tgz
+https://github.com/arflerfoxmoon-png/dsh-guga-plugin/releases/download/v0.3.15/dsh-guga-plugin-0.3.15.tgz
 ```
 
 DSH Web 用户可以在终端安装同一发布包。
 
 ```powershell
-dsh plugin --profile web add https://github.com/arflerfoxmoon-png/dsh-guga-plugin/releases/download/v0.3.14/dsh-guga-plugin-0.3.14.tgz
+dsh plugin --profile web add https://github.com/arflerfoxmoon-png/dsh-guga-plugin/releases/download/v0.3.15/dsh-guga-plugin-0.3.15.tgz
 dsh web
 ```
 
@@ -74,7 +78,7 @@ dsh web
 pnpm install --frozen-lockfile
 pnpm run build
 npm pack
-dsh plugin --profile web add (Resolve-Path ./dsh-guga-plugin-0.3.14.tgz).Path
+dsh plugin --profile web add (Resolve-Path ./dsh-guga-plugin-0.3.15.tgz).Path
 dsh web
 ```
 
