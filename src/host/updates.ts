@@ -85,8 +85,11 @@ export class Updates {
     state.message = '发现新版本 v' + version
     if (mode === 'check') return
     const url = 'https://github.com/' + repo + '/releases/download/v' + version + '/' + file
-    const response = await this.fetcher(url, { signal: AbortSignal.timeout(60000) })
-    if (!response.ok || !response.body) throw Error()
+    const response = await this.fetcher(url, { signal: AbortSignal.timeout(60000) }).catch(() => undefined)
+    if (!response?.ok || !response.body) {
+      state.message = '安装包下载失败，请检查 GitHub 下载连接，或在 DSH 插件管理器中手动安装。'
+      return
+    }
     const chunks: Buffer[] = []
     let size = 0
     const reader = response.body.getReader()
@@ -110,6 +113,11 @@ export class Updates {
     if (!result.changed || !['applied', 'restart-required'].includes(result.application)) throw Error()
     state.installed = version
     state.available = undefined
-    state.message = '已安装 v' + version + (result.application === 'restart-required' ? '，重启 DSH 后生效' : '')
+    if (result.application === 'applied') {
+      state.current = version
+      state.message = '更新已生效，刷新页面即可载入新版界面。'
+    } else {
+      state.message = '已安装 v' + version + '，重启 DSH 后生效'
+    }
   }
 }

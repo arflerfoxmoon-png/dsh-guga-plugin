@@ -5,7 +5,7 @@ import { GugaSection } from './GugaSection.tsx'
 
 type UpdateAction = 'checkUpdate' | 'installUpdate' | 'enableUpdates' | 'disableUpdates'
 type Action = 'authorize' | 'cancel' | 'open' | 'logout' | UpdateAction
-type Busy = Action | 'refresh' | undefined
+type Busy = Action | 'refresh' | 'wallet' | undefined
 
 function validEndpoint(value: unknown) {
   if (typeof value !== 'string') return false
@@ -32,7 +32,8 @@ function UpdateControls({ update, busy, act }: {
   update: UpdateState; busy: Busy; act: (action: UpdateAction) => Promise<void>
 }) {
   const hint = useId()
-  const version = <span className="guga-version">{update.installed ? '运行中版本' : '当前版本'} <span className="guga-num">v{update.current}</span></span>
+  const needsRestart = update.installed && update.installed !== update.current
+  const version = <span className="guga-version">{needsRestart ? '运行中版本' : '当前版本'} <span className="guga-num">v{update.current}</span></span>
   if (update.supported === false) return <div className="guga-updates">
     {version}
     <small>此版本的 DSH 不支持插件内更新，请手动安装新版插件。</small>
@@ -111,13 +112,13 @@ export function GugaConnection() {
     return () => { live = false; clearTimeout(timer) }
   }, [status?.connected, pending?.userCode, busy, reload])
 
-  async function act(action: Action) {
+  async function act(action: Action | 'wallet') {
     setAction(action)
     setError('')
     setCopied(false)
     try {
       setNotice('')
-      setStatus(await request(action))
+      setStatus(await request(action === 'wallet' ? undefined : action))
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : '操作失败，请重试。')
     } finally {
@@ -138,7 +139,13 @@ export function GugaConnection() {
     ? <div role="alert">{error} <button type="button" onClick={() => setReload(reload + 1)}>重试</button></div>
     : <p role="status">正在读取咕嘎连接状态…</p>
 
-  return <GugaSection status={status} controls={<div className="guga-connection">
+  return <GugaSection status={status} refreshWallet={<button type="button" className="guga-refresh-wallet"
+    disabled={busy} onClick={() => void act('wallet')}>
+    <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5">
+      <path d="M14 2v4h-4M2 14v-4h4M14 6A6.2 6.2 0 0 0 2 6M2 10a6.2 6.2 0 0 0 12 0"/>
+    </svg>
+    {action === 'wallet' ? '刷新中…' : '刷新余额'}
+  </button>} controls={<div className="guga-connection">
     {pending ? <>
       <p>在咕嘎网页登录并核对以下确认码。</p>
       <code className="guga-user-code">{pending.userCode}</code>
@@ -163,7 +170,7 @@ export function GugaConnection() {
       <p>使用咕嘎账号在站点网页完成设备授权。</p>
       <div><button type="button" className="guga-primary" disabled={busy} onClick={() => void act('authorize')}>连接咕嘎账号</button></div>
     </>}
-    {(status.authError || status.accountError) && <p role="alert">{status.authError || status.accountError}</p>}
+    {status.authError && <p role="alert">{status.authError}</p>}
     {status.update && !pending && <UpdateControls update={status.update} busy={action} act={act}/>}
     {error && <p role="alert">{error}</p>}
   </div>}/>

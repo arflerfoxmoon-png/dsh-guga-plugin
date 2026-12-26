@@ -39,18 +39,23 @@ function respond(res: ServerResponse, status: number, body: object) {
   res.end(JSON.stringify(body))
 }
 
-export function registerRoutes(ctx: Context, account: Account, status: () => Promise<Status>, getUpdates: () => Updates | undefined, refreshModels: () => Promise<void>): void {
-  function updater() {
+export function registerRoutes(ctx: Context, account: Account, status: (refreshWallet?: boolean) => Promise<Status>, getUpdates: () => Updates | undefined, refreshModels: () => Promise<void>): void {
+  async function update(run: (service: Updates) => Promise<void>): Promise<Status> {
     const service = getUpdates()
     if (!service) throw new GatewayError(503, '当前 DSH 未提供插件管理服务。')
-    return service
+    // installBundle can replace this plugin and dispose its Cordis scope before
+    // returning. Capture account data while live and read only the retained
+    // updater's own state afterwards, including for an install on opt-in.
+    const before = await status(false)
+    await run(service)
+    return { ...before, update: await service.snapshot() }
   }
   const routes = {
     refreshModels,
-    checkUpdate: () => updater().run('check'),
-    installUpdate: () => updater().run('install'),
-    enableUpdates: () => updater().enable(true),
-    disableUpdates: () => updater().enable(false),
+    checkUpdate: () => update(service => service.run('check')),
+    installUpdate: () => update(service => service.run('install')),
+    enableUpdates: () => update(service => service.enable(true)),
+    disableUpdates: () => update(service => service.enable(false)),
     status: undefined,
     authorize: async () => { if (await account.key()) throw new GatewayError(409, '请先断开现有连接'); await account.start() },
     cancel: async () => { account.cancel() },
@@ -71,9 +76,9 @@ export function registerRoutes(ctx: Context, account: Account, status: () => Pro
         if (req.method !== method) return respond(res, 405, { message: '请求方法不受支持。' })
         if (req.headers['x-dsh-guga'] !== '1') return respond(res, 403, { message: '请从 DSH 设置页操作。' })
         try {
-          await mutate?.()
+          const result = await mutate?.()
           if (action === 'refreshModels') return respond(res, 200, { ok: true })
-          respond(res, 200, await status())
+          respond(res, 200, result ?? await status())
         } catch (error) {
           if (error instanceof GatewayError) respond(res, error.status, { message: error.message })
           else respond(res, 500, { message: '咕嘎连接操作失败，请重试。' })

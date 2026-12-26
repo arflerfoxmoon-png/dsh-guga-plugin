@@ -1,6 +1,7 @@
 import { setTimeout as wait } from 'node:timers/promises';
 import type { DeviceCode } from '../protocol.ts';
 import { type Fetch } from './gateway.ts';
+import { AccountWallet } from './wallet.ts';
 interface AccountOptions {
     baseURL: string;
     fetcher: Fetch;
@@ -11,7 +12,6 @@ interface AccountOptions {
     open(url: string): Promise<void>;
     wait?: typeof wait;
 }
-export declare function readWallet(fetcher: Fetch, baseURL: string, key: string, signal?: AbortSignal): Promise<Record<string, unknown>>;
 export declare function affiliateURL(input: string, baseURL: string, affiliate?: string): string;
 export declare function openInSystemBrowser(address: string): Promise<void>;
 export declare class Account {
@@ -21,7 +21,7 @@ export declare class Account {
     private writes;
     private credentialBlocked;
     authError?: string;
-    username?: string;
+    readonly wallet: AccountWallet;
     constructor(options: AccountOptions);
     key(): Promise<string | undefined>;
     get pending(): DeviceCode | undefined;

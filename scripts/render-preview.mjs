@@ -10,7 +10,7 @@ const { version } = JSON.parse(await readFile('package.json', 'utf8'))
 const account = {
   connected: true, baseURL: 'https://api.gugugagaapi.xyz',
   wallet: {
-    username: 'relay.operator', balance: 115.3, used: 558.54, requests: 58381,
+    username: 'relay.operator', balance: 115.3, used: 558.54, requests: 58381, source: 'wallet', updatedAt: Date.now(),
     packages: [
       { id: 'holiday', name: '圣诞生图套餐', meter: 'images', remaining: 36, total: 50, expiry: '2026-12-28' },
       { id: 'base', name: '基础生图套餐', meter: 'images', status: 'expired', expiry: '2026-11-27' },
@@ -59,6 +59,30 @@ async function checkSettings(page, colorScheme, width) {
   assert.equal(hint.y < versionBox.y, width <= 420)
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false)
   await screenshot('account')
+  const refreshWallet = page.getByRole('button', { name: '刷新余额' })
+  const balances = [
+    { accountError: '余额刷新失败（500）', wallet: {
+      ...account.wallet, source: 'authorization', packages: [],
+    } },
+    { wallet: { username: 'relay.operator', source: 'usage', updatedAt: Date.now(),
+      balance: 0, used: 23.45, packages: [], subscriptions: [] } },
+    { accountError: '余额请求超时，请稍后刷新。', wallet: { username: 'relay.operator', packages: [], subscriptions: [] } },
+  ]
+  for (const [i, state] of balances.entries()) {
+    await page.route('**/guga/status', async route => {
+      assert.equal(route.request().method(), 'GET')
+      assert.equal(route.request().headers()['x-dsh-guga'], '1')
+      await route.fulfill({ json: { ...account, ...state } })
+    }, { times: 1 })
+    await refreshWallet.click()
+    await page.getByText(['授权时的数据', '账户摘要', '余额请求超时'][i], { exact: false }).waitFor()
+    assert.equal(await page.locator('.guga-metrics dd').count(), [3, 2, 0][i])
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false)
+    await screenshot(['authorization', 'summary', 'offline'][i])
+  }
+  await refreshWallet.click()
+  await page.getByText('圣诞生图套餐').waitFor()
+  assert.equal(await page.getByRole('alert').count(), 0)
   await page.route('**/guga/enableUpdates', route => route.fulfill({
     status: 503, json: { message: '插件管理服务暂不可用。' },
   }), { times: 1 })

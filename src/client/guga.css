@@ -88,13 +88,18 @@
 .guga-dot { flex: none; width: 7px; height: 7px; background: var(--guga-muted); }
 .guga-dot[data-active="true"] { background: var(--guga-active); border: 1px solid rgba(22,22,22,.4); }
 .guga dl.guga-metrics { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); border-top: 1px solid var(--guga-line); margin-top: 16px; padding: 14px 0; }
-.guga dl.guga-metrics-large { grid-template-columns: 1.05fr 1.05fr .9fr; }
+.guga dl.guga-metrics-large { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); padding-bottom: 4px; }
+.guga dl.guga-metrics-large:has(> :nth-child(3)) { grid-template-columns: 1.05fr 1.05fr .9fr; }
 .guga-metrics > div { min-width: 0; padding: 10px 13px; border-inline-end: 1px solid var(--guga-line); }
 .guga-metrics > div:first-child { padding-inline-start: 0; }
 .guga-metrics > div:last-child { padding-inline-end: 0; border-inline-end: 0; }
 .guga-metrics dt { font-size: .8rem; color: var(--guga-secondary); }
 .guga-metrics dd { font-size: clamp(1.05rem, 3cqw, 1.6rem); font-weight: 700; overflow-wrap: anywhere; }
 .guga-metrics-large dd { font-size: clamp(17px, 4.7cqw, 30px); line-height: 1.2; margin-top: 3px; }
+.guga-wallet-status { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px; padding-bottom: 8px; }
+.guga-heading + .guga-wallet-status { border-top: 1px solid var(--guga-line); margin-top: 16px; padding-block: 14px; }
+.guga button.guga-refresh-wallet { background: transparent; color: var(--guga-secondary); border-color: transparent; padding-inline: 6px; margin-right: -6px; }
+.guga button.guga-refresh-wallet:not(:disabled):hover { color: var(--guga-ink); background: var(--guga-elevated); border-color: transparent; }
 .guga-pass { border-top: 1px solid var(--guga-line); padding: 12px 0; gap: 6px 12px; }
 .guga-pass-info { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; min-width: 0; }
 .guga-pass[data-inactive="true"] { color: var(--guga-secondary); }

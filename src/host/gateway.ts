@@ -14,7 +14,7 @@ export const strings = (value: unknown) => (typeof value === 'string' ? value.sp
 
 export class GatewayError extends Error {
   constructor(readonly status: number, message = `咕嘎接口请求失败（HTTP ${status}）`,
-    readonly retryAfterMs?: number) { super(message) }
+    readonly retryAfterMs?: number, readonly kind?: 'network' | 'timeout' | 'invalid') { super(message) }
 }
 
 export function isWebURL(url: URL) {
@@ -34,12 +34,12 @@ export function endpoint(input: string) {
 
 export async function requestJSON(
   fetcher: Fetch, baseURL: string, path: string,
-  options: { key?: string; body?: unknown; signal?: AbortSignal; allowError?: boolean } = {},
+  options: { key?: string; body?: unknown; signal?: AbortSignal; allowError?: boolean; timeoutMs?: number } = {},
 ) {
   const headers = new Headers({ accept: 'application/json' })
   if (options.key) headers.set('authorization', 'Bearer ' + options.key)
   if (options.body !== undefined) headers.set('content-type', 'application/json')
-  const timeout = AbortSignal.timeout(15_000)
+  const timeout = AbortSignal.timeout(options.timeoutMs ?? 15_000)
   let response: Response
   try {
     response = await fetcher(baseURL + path, {
@@ -47,8 +47,11 @@ export async function requestJSON(
       body: options.body === undefined ? undefined : JSON.stringify(options.body),
       signal: options.signal ? AbortSignal.any([timeout, options.signal]) : timeout,
     })
-  } catch {
-    throw new GatewayError(502, '无法连接咕嘎接口')
+  } catch (error) {
+    if (timeout.aborted || (error instanceof Error && error.name === 'TimeoutError')) {
+      throw new GatewayError(504, '连接咕嘎接口超时', undefined, 'timeout')
+    }
+    throw new GatewayError(502, '无法连接咕嘎接口', undefined, 'network')
   }
   if (response.status === 429) {
     const retryAfter = response.headers.get('retry-after')?.trim() ?? ''
@@ -63,7 +66,8 @@ export async function requestJSON(
   }
   const parsed: unknown = await response.json().catch(() => null)
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new GatewayError(response.ok ? 502 : response.status, '咕嘎接口返回了无法读取的数据')
+    if (timeout.aborted) throw new GatewayError(504, '读取咕嘎接口超时', undefined, 'timeout')
+    throw new GatewayError(response.ok ? 502 : response.status, '咕嘎接口返回了无法读取的数据', undefined, 'invalid')
   }
   const json = object(parsed)
   if (!options.allowError && json.success === false) throw new GatewayError(422, '咕嘎接口拒绝了此请求')

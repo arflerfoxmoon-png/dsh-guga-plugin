@@ -2,6 +2,8 @@
 
 在对话输入框打开模型选择器，依次选择「咕嘎 API → 系列 → 模型 → 分组」。同名模型在不同分组是独立路由。搜索框也可直接按模型名、分组名或倍率查找。
 
+**0.3.14** 在「设置 → 咕嘎 API」新增「刷新余额」。钱包服务暂时不可用时，插件会标明可用数据的来源和时间。检查插件更新不再等待余额查询，热更新成功后也能正确显示新版本。
+
 **0.3.13** 修复了部分旧版 DSH 无法读取设置、刷新后模型目录仍为空的问题。设置页将自动更新开关与版本检查分开显示。套餐按标准张、次数或金额显示剩余量，并标注已过期或已停用的套餐。
 
 **0.3.11**：分组拒绝访问时刷新模型目录，保留账号授权，不自动重发或切换计费分组。请重新选择可用分组。
@@ -28,11 +30,21 @@
 
 要让 AI 用另一个分组的模型作为子代理，在「插件 → 官方 → 子代理」启用模型选择，勾选允许委派的咕嘎模型，然后新建会话。主会话可以用 0.8x 分组，同时请 AI 用获准的 0.08x 分组模型处理一项子任务。委派沿用 DSH 原生的会话授权。
 
+## 余额与套餐
+
+打开「设置 → 咕嘎 API」可查看余额、累计消耗、请求数和套餐。点击「刷新余额」可重新查询，无需断开账号。「刷新模型目录」只更新模型和分组。
+
+钱包接口暂时不可用时，插件会尽量显示授权时的数据、上次查询结果或站点返回的账户摘要。摘要只显示可用的账户数据，不用令牌限额代替账户余额。完整查询恢复后，套餐和请求数会重新显示。
+
+余额数据只保留在本次运行的内存中，断开连接、切换账号或站点拒绝授权后会清除。遇到限流请稍后再试。
+
 ## 自动更新
 
 在「设置 → 咕嘎 API」打开「自动更新」后，插件会立即检查并安装 GitHub 正式版，以后在 DSH 启动 30 秒后和每 12 小时检查一次。默认关闭，也可选择「检查更新」后手动安装。如果旧版设置页无法打开，或当前 DSH 没有提供插件管理服务，请使用下方发布包安装。
 
 只下载本仓库对应版本的安装包，校验 GitHub 返回的 SHA-256 后交给 DSH 插件管理器安装。若提示重启，保存工作后重启 DSH。不会自动重启或降级。旧版用户需要先手动安装一次带有此功能的版本。
+
+从 v0.3.13 或更早版本升级时，旧版可能在热更新成功后仍提示「咕嘎连接操作失败」。先刷新页面或重启 DSH，查看「当前版本」再决定是否重试。v0.3.14 修复了后续更新中的这个误报。
 
 ## 安装与连接
 
@@ -45,13 +57,13 @@
 发布包地址
 
 ```text
-https://github.com/arflerfoxmoon-png/dsh-guga-plugin/releases/download/v0.3.13/dsh-guga-plugin-0.3.13.tgz
+https://github.com/arflerfoxmoon-png/dsh-guga-plugin/releases/download/v0.3.14/dsh-guga-plugin-0.3.14.tgz
 ```
 
 DSH Web 用户可以在终端安装同一发布包。
 
 ```powershell
-dsh plugin --profile web add https://github.com/arflerfoxmoon-png/dsh-guga-plugin/releases/download/v0.3.13/dsh-guga-plugin-0.3.13.tgz
+dsh plugin --profile web add https://github.com/arflerfoxmoon-png/dsh-guga-plugin/releases/download/v0.3.14/dsh-guga-plugin-0.3.14.tgz
 dsh web
 ```
 
@@ -62,7 +74,7 @@ dsh web
 pnpm install --frozen-lockfile
 pnpm run build
 npm pack
-dsh plugin --profile web add (Resolve-Path ./dsh-guga-plugin-0.3.13.tgz).Path
+dsh plugin --profile web add (Resolve-Path ./dsh-guga-plugin-0.3.14.tgz).Path
 dsh web
 ```
 

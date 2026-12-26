@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process'
 import { setTimeout as wait } from 'node:timers/promises'
 import type { DeviceCode } from '../protocol.ts'
 import { endpoint, GatewayError, isWebURL, numeric, object, payload, requestJSON, str, type Fetch } from './gateway.ts'
+import { AccountWallet, readWallet } from './wallet.ts'
 
 interface Device extends DeviceCode {
   code: string
@@ -18,15 +19,6 @@ interface AccountOptions {
   onChange(connected: boolean): void
   open(url: string): Promise<void>
   wait?: typeof wait
-}
-
-export async function readWallet(fetcher: Fetch, baseURL: string, key: string, signal?: AbortSignal) {
-  try {
-    return payload(await requestJSON(fetcher, baseURL, '/api/dsh/v1/wallet', { key, signal }))
-  } catch (error) {
-    if (!(error instanceof GatewayError) || error.status !== 404) throw error
-    return payload(await requestJSON(fetcher, baseURL, '/api/usage/token/', { key, signal }))
-  }
 }
 
 export function affiliateURL(input: string, baseURL: string, affiliate?: string) {
@@ -56,9 +48,11 @@ export class Account {
   private writes = Promise.resolve()
   private credentialBlocked = false
   authError?: string
-  username?: string
+  readonly wallet: AccountWallet
 
-  constructor(private readonly options: AccountOptions) {}
+  constructor(private readonly options: AccountOptions) {
+    this.wallet = new AccountWallet(options.fetcher, options.baseURL)
+  }
 
   async key() {
     return this.credentialBlocked ? undefined : this.options.readKey()
@@ -125,7 +119,7 @@ export class Account {
     const generation = this.generation
     const { baseURL, fetcher } = this.options
     const wallet = await readWallet(fetcher, baseURL, key)
-    const accepted = await this.accept(key, generation, str(object(wallet.user).username ?? wallet.username))
+    const accepted = await this.accept(key, generation, { username: wallet.username })
     if (!accepted) throw new GatewayError(409, '密钥连接已取消')
   }
 
@@ -141,7 +135,7 @@ export class Account {
       }
       await this.options.deleteKey()
       this.credentialBlocked = true
-      this.username = undefined
+      this.wallet.clear()
       this.options.onChange(false)
     })
   }
@@ -152,12 +146,12 @@ export class Account {
     return next
   }
 
-  private async accept(key: string, generation: number, username: string) {
+  private async accept(key: string, generation: number, user: Record<string, unknown>) {
     return this.queue(async () => {
       if (generation !== this.generation) return false
       await this.options.saveKey(key)
       this.credentialBlocked = false
-      this.username = username || undefined
+      this.wallet.authorize(key, user)
       this.options.onChange(true)
       return true
     })
@@ -198,7 +192,7 @@ export class Account {
         if (!(json.success === true || data.success === true) || !/^sk-[A-Za-z0-9_-]{16,128}$/.test(key)) {
           throw new GatewayError(502, '设备授权未返回可用的密钥')
         }
-        await this.accept(key, generation, str(object(data.user).username ?? object(data.user).name))
+        await this.accept(key, generation, object(data.user))
         return
       }
     } catch (error) {

@@ -36,6 +36,33 @@ it('checks without installing, serializes installs and waits for restart', async
   await service.run('install')
   expect(installBundle).toHaveBeenCalledTimes(1)
   expect(service.state.installed).toBe('0.3.10')
+  expect(service.state.current).toBe('0.3.5')
+  expect(service.state.message).toContain('重启 DSH')
+})
+
+it('reports the new running version after a live replacement', async () => {
+  const { service, installBundle } = await setup()
+  const stop = service.start()
+  installBundle.mockImplementationOnce(async () => {
+    stop()
+    return { application: 'applied', changed: true }
+  })
+  await service.run('install')
+  expect(await service.snapshot()).toMatchObject({
+    current: '0.3.10', installed: '0.3.10', available: undefined, message: expect.stringContaining('已生效'),
+  })
+})
+
+it('keeps the install action available after a download connection error', async () => {
+  const { service, fetcher, installBundle } = await setup()
+  fetcher.mockResolvedValueOnce(Response.json({
+    tag_name: 'v0.3.10', assets: [{ name: 'dsh-guga-plugin-0.3.10.tgz', size: bytes.length, digest }],
+  })).mockRejectedValueOnce(new Error('connection reset'))
+  await service.run('install')
+  expect(service.state).toMatchObject({ available: '0.3.10', message: expect.stringContaining('下载失败') })
+  expect(installBundle).not.toHaveBeenCalled()
+  await service.run('install')
+  expect(installBundle).toHaveBeenCalledTimes(1)
 })
 
 it('remembers opt-in, refuses corrupted downloads and respects opt-out', async () => {

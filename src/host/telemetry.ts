@@ -46,7 +46,7 @@ function passes(data: unknown, currency: Currency, fallback: string): Pass[] {
 }
 
 export function walletOf(data: Record<string, unknown>, currency: Currency): Wallet {
-  const row = { ...data, ...object(data.wallet) }
+  const row = { ...object(data.user), ...data, ...object(data.wallet) }
   return {
     username: str(object(data.user).username ?? row.username ?? object(data.user).name ?? row.name) || undefined,
     balance: row.unlimited_quota === true ? undefined

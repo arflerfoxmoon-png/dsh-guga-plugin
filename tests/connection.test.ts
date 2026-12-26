@@ -28,7 +28,9 @@ describe('Guga device authorization', () => {
       count++
       if (count === 1) return new Response(null, { status: 429, headers: { 'Retry-After': '12' } })
       if (count <= 3) return reply({ success: false, message: count === 2 ? 'authorization_pending' : 'slow_down' })
-      return reply({ success: true, data: { access_token: fixtureKey, user: { username: 'tester' } } })
+      return reply({ success: true, data: { access_token: fixtureKey, user: {
+        username: 'tester', quota: 500000, used_quota: 0, request_count: 10,
+      } } })
     })
     const intervals: number[] = []
     const changes: string[] = []
@@ -45,6 +47,12 @@ describe('Guga device authorization', () => {
     expect(pending).not.toHaveProperty('code')
     await vi.waitFor(() => expect(changes).toEqual(['stored', 'mounted']))
     expect(intervals).toEqual([5000, 12000, 5000, 7000])
+    fetcher.mockResolvedValueOnce(new Response(null, { status: 503 }))
+    const result = await account.wallet.read(fixtureKey, async () => defaultCurrency, vi.fn())
+    expect(result.wallet).toMatchObject({ source: 'authorization', username: 'tester', balance: 7.3, used: 0, requests: 10 })
+    expect(JSON.stringify(result)).not.toContain(fixtureKey)
+    await account.logout()
+    expect(account.wallet.peek(fixtureKey)).toEqual({})
   })
 
   it('rejects another origin or a non-authorization page', () => {

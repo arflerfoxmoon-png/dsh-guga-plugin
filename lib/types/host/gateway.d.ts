@@ -7,7 +7,8 @@ export declare const strings: (value: unknown) => string[];
 export declare class GatewayError extends Error {
     readonly status: number;
     readonly retryAfterMs?: number | undefined;
-    constructor(status: number, message?: string, retryAfterMs?: number | undefined);
+    readonly kind?: "network" | "timeout" | "invalid" | undefined;
+    constructor(status: number, message?: string, retryAfterMs?: number | undefined, kind?: "network" | "timeout" | "invalid" | undefined);
 }
 export declare function isWebURL(url: URL): boolean;
 export declare function endpoint(input: string): string;
@@ -16,6 +17,7 @@ export declare function requestJSON(fetcher: Fetch, baseURL: string, path: strin
     body?: unknown;
     signal?: AbortSignal;
     allowError?: boolean;
+    timeoutMs?: number;
 }): Promise<Record<string, unknown>>;
 export declare function payload(json: Record<string, unknown>): Record<string, unknown>;
 export declare function ttl<K, V>(lifetime: number, read: (key: K) => Promise<V>, changed?: (value?: V, previous?: V) => void): {

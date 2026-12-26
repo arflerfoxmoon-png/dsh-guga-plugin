@@ -62,6 +62,8 @@ export interface Pass {
 }
 export interface Wallet {
     username?: string;
+    source?: 'wallet' | 'authorization' | 'usage';
+    updatedAt?: number;
     balance?: number;
     used?: number;
     requests?: number;

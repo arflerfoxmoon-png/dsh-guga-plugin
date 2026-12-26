@@ -9,13 +9,12 @@ import type {} from '@deepseek-ai/dsh-attachment'
 import type { AdapterRegistrationHandle } from '@deepseek-ai/dsh-llm'
 import z from '@deepseek-ai/schemastery'
 import { BASE_URL, DIRECT_ENDPOINT, PROVIDER, type Status } from './protocol.ts'
-import { Account, openInSystemBrowser, readWallet } from './host/account.ts'
+import { Account, openInSystemBrowser } from './host/account.ts'
 import { GugaAdapter } from './host/adapter.ts'
 import { registerCatalogTool } from './host/catalog-tool.ts'
 import { endpoint, GatewayError, object, str } from './host/gateway.ts'
 import { registerImageTool } from './host/image-tool.ts'
 import { Catalog } from './host/pricing.ts'
-import { walletOf } from './host/telemetry.ts'
 import { registerRoutes } from './host/routes.ts'
 
 export const name = 'guga'
@@ -103,7 +102,7 @@ export function apply(ctx: Context, config: Options): void {
     for (const update of toolScopes) update(connected)
   }
 
-  async function status(): Promise<Status> {
+  async function status(refreshWallet = true): Promise<Status> {
     const key = await account.key()
     const result: Status = {
       update: updates ? await updates.snapshot() : { current: version, enabled: false, supported: false },
@@ -112,17 +111,10 @@ export function apply(ctx: Context, config: Options): void {
       connected: !!key, device: account.pending, authError: account.authError,
     }
     if (!key) return result
-    try {
-      const [wallet, currency] = await Promise.all([readWallet(fetch, baseURL, key), catalog.currency()])
-      result.wallet = walletOf(wallet, currency)
-    } catch (error) {
-      const denied = error instanceof GatewayError && (error.status === 401 || error.status === 403)
-      if (denied) catalog.invalidate(key)
-      result.accountError = denied
-        ? '咕嘎令牌已失效，请断开后重新连接。' : '暂时无法读取咕嘎账户。'
-      result.wallet = account.username ? { username: account.username, packages: [], subscriptions: [] } : undefined
-    }
-    return result
+    const balance = refreshWallet
+      ? await account.wallet.read(key, () => catalog.currency(), () => catalog.invalidate(key))
+      : account.wallet.peek(key)
+    return { ...result, ...balance }
   }
 
   void account.key().then(key => {
@@ -144,6 +136,7 @@ export function apply(ctx: Context, config: Options): void {
   ctx.effect(() => () => {
     disposed = true
     catalog.clear()
+    account.wallet.clear()
     account.cancel()
     registration?.()
   })

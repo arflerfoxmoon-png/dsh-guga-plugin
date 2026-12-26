@@ -1,6 +1,123 @@
-import { expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { walletOf } from '../src/host/telemetry.ts'
 import { defaultCurrency } from '../src/host/pricing.ts'
+import { AccountWallet, readWallet } from '../src/host/wallet.ts'
+
+const base = 'https://relay.example'
+const key = 'sk-fake-test-key'
+const currency = async () => defaultCurrency
+const full = () => Response.json({ success: true, data: {
+  user: { username: 'reader' }, wallet: { quota: 500000, used_quota: 1000000, request_count: 17 },
+  currency: { quota_per_unit: 500000, usd_exchange_rate: 6.8 },
+  packages: [{ id: 2, name: '次卡', meter: 'requests', total_amount: 200, used_amount: 32 }],
+} })
+const failed = (status: number) => new Response(null, { status })
+afterEach(() => { vi.useRealTimers() })
+
+it('shows device totals on the first failed read, then refreshes the full account using its own currency', async () => {
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(failed(500)).mockResolvedValueOnce(full())
+    .mockRejectedValueOnce(new Error('network failure'))
+  const account = new AccountWallet(fetcher, base)
+  const invalidate = vi.fn()
+  const rates = vi.fn(currency)
+  account.authorize(key, { username: 'reader', quota: 0, used_quota: '500000', request_count: 0, aff_code: 'private' })
+  const first = await account.read(key, rates, invalidate)
+  expect(first).toMatchObject({ accountError: expect.stringContaining('500'), wallet: {
+    source: 'authorization', username: 'reader', updatedAt: expect.any(Number), balance: 0, used: 7.3, requests: 0,
+  } })
+  expect(JSON.stringify(first)).not.toMatch(/private|sk-fake|aff_code/)
+  expect(fetcher).toHaveBeenCalledTimes(1)
+  const fresh = await account.read(key, rates, invalidate)
+  expect(fresh.accountError).toBeUndefined()
+  expect(fresh.wallet).toMatchObject({ source: 'wallet', balance: 6.8, used: 13.6, requests: 17, packages: [{ remaining: 168 }] })
+  expect(rates).toHaveBeenCalledTimes(1)
+  const offline = await account.read(key, rates, invalidate)
+  expect(offline.wallet).toEqual(fresh.wallet)
+  expect(offline.accountError).toContain('网络')
+  expect(invalidate).not.toHaveBeenCalled()
+})
+
+it.each([404, 500, 502, 503, 504])('uses only user_quota for an unavailable wallet (%i), even on unlimited tokens', async status => {
+  const fetcher = vi.fn<typeof fetch>(async (url, init) => {
+    expect(init?.redirect).toBe('error')
+    expect(new Headers(init?.headers).get('authorization')).toBe('Bearer ' + key)
+    if (url === base + '/api/dsh/v1/wallet') return failed(status)
+    expect(url).toBe(base + '/api/usage/token/')
+    return Response.json({ code: true, data: { name: 'DSH-Guga', unlimited_quota: true,
+      total_available: 9000000, total_used: 100, user_quota: { total_available: 0, total_used: 500000 } } })
+  })
+  const account = new AccountWallet(fetcher, base)
+  const { wallet, accountError } = await account.read(key, currency, vi.fn())
+  expect(accountError).toBeUndefined()
+  expect(wallet).toMatchObject({ source: 'usage', balance: 0, used: 7.3, requests: undefined, username: undefined })
+  expect(fetcher).toHaveBeenCalledTimes(2)
+  expect((await account.read(key, currency, vi.fn())).wallet?.balance).toBe(0)
+  expect(fetcher).toHaveBeenCalledTimes(4)
+})
+
+it('does not mistake a token limit, invalid HTML or an empty wallet for a successful account read', async () => {
+  for (const response of [Response.json({ success: true, data: {} }), new Response('<html/>')]) {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(response).mockResolvedValueOnce(Response.json({
+      data: { object: 'token_usage', name: 'DSH-Guga', total_available: 500000, total_used: 1000000 },
+    }))
+    const state = await new AccountWallet(fetcher, base).read(key, currency, vi.fn())
+    expect(state.accountError).toContain('无法识别')
+    expect(state.wallet).toBeUndefined()
+  }
+})
+
+it.each([401, 403])('drops previous totals and never retries a rejected account (%i)', async status => {
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(full()).mockResolvedValueOnce(failed(status))
+  const account = new AccountWallet(fetcher, base)
+  const invalidate = vi.fn()
+  await account.read(key, currency, invalidate)
+  const result = await account.read(key, currency, invalidate)
+  expect(result.accountError).toContain(status === 401 ? '授权已失效' : '查询被拒绝')
+  expect(account.peek(key).wallet).toBeUndefined()
+  expect(fetcher).toHaveBeenCalledTimes(2)
+  expect(invalidate).toHaveBeenCalledTimes(1)
+})
+
+it('respects retry-after on a rate-limited wallet without probing other routes', async () => {
+  vi.useFakeTimers()
+  const fetcher = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(new Response(null, { status: 429, headers: { 'retry-after': '60' } }))
+    .mockResolvedValueOnce(full())
+  const account = new AccountWallet(fetcher, base)
+  const read = () => account.read(key, currency, vi.fn())
+  expect((await read()).accountError).toContain('过于频繁')
+  vi.advanceTimersByTime(59000)
+  expect((await read()).accountError).toContain('过于频繁')
+  expect(fetcher).toHaveBeenCalledTimes(1)
+  vi.advanceTimersByTime(1000)
+  expect((await read()).wallet?.requests).toBe(17)
+})
+
+it('recognizes a timeout and prefers a later access rejection over an earlier server error', async () => {
+  const fetcher = vi.fn<typeof fetch>().mockRejectedValueOnce(new DOMException('timed out', 'TimeoutError'))
+    .mockResolvedValueOnce(failed(503)).mockResolvedValueOnce(failed(401))
+  await expect(readWallet(fetcher, base, key, { allowSummary: false })).rejects.toMatchObject({ kind: 'timeout' })
+  await expect(readWallet(fetcher, base, key)).rejects.toMatchObject({ status: 401 })
+})
+
+it('shares simultaneous reads and discards late results after logout or a credential change', async () => {
+  const late = Promise.withResolvers<Response>()
+  const fetcher = vi.fn<typeof fetch>().mockReturnValueOnce(late.promise).mockResolvedValueOnce(full())
+  const account = new AccountWallet(fetcher, base)
+  const read = () => account.read(key, currency, vi.fn())
+  const first = read()
+  const second = read()
+  expect(fetcher).toHaveBeenCalledTimes(1)
+  account.clear()
+  expect(fetcher.mock.calls[0][1]?.signal?.aborted).toBe(true)
+  const current = await account.read('other', currency, vi.fn())
+  late.resolve(full())
+  await Promise.all([first, second].map(pending => expect(pending).rejects.toMatchObject({ status: 409 })))
+  expect(account.peek(key)).toEqual({})
+  expect(account.peek('other')).toEqual(current)
+  account.clear()
+  expect(account.peek('other')).toEqual({})
+})
 
 it('keeps image and request packages in native units and calculates only missing amounts', () => {
   const wallet = walletOf({

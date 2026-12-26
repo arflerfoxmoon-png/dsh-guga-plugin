@@ -131,7 +131,8 @@ export class Catalog {
   private readonly siteCache
   private readonly pricingCache
   constructor(baseURL: string, fetcher: Fetch, lifetime = 300_000, notify?: () => void) {
-    this.siteCache = ttl(lifetime, async (_: null) => parseSite(await requestJSON(fetcher, baseURL, '/api/status')))
+    this.siteCache = ttl(lifetime, async (_: null) =>
+      parseSite(await requestJSON(fetcher, baseURL, '/api/status', { timeoutMs: 4000 })))
     this.pricingCache = ttl(lifetime, async (key: string | undefined) => {
       if (!key) return []
       const [body, currency] = await Promise.all([

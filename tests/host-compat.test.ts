@@ -2,22 +2,31 @@ import { Context } from '@deepseek-ai/cordis'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { afterEach, expect, it, vi } from 'vitest'
+import { createHash } from 'node:crypto'
+import { mkdtemp } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { apply, inject } from '../src/index.ts'
 
 const roots: Context[] = []
 afterEach(async () => {
+  vi.unstubAllGlobals()
   for (const root of roots.splice(0)) await root.fiber.dispose()
 })
 
 // Real Cordis dependency resolution is important here. A mock that calls every
 // inject callback unconditionally conceals a missing service on older hosts.
-async function host(connection: object, modern = false) {
+async function host(connection: object, modern = false, installBundle?: () => Promise<unknown>) {
   const ctx = new Context()
   roots.push(ctx)
   const routes = new Map<string, WebRoute>()
-  const readRecord = vi.fn(async () => undefined)
+  const readRecord = vi.fn<() => Promise<unknown>>(async () => undefined)
   ctx.provide('llm', {})
   ctx.provide('credentials', { readRecord })
+  if (installBundle) {
+    ctx.provide('profileContext', { dir: await mkdtemp(join(tmpdir(), 'guga-update-test-')) })
+    ctx.provide('pluginManager', { installBundle })
+  }
   ctx.provide('webServer', {
     register(route: WebRoute) {
       if (routes.has(route.path)) throw new Error('Duplicate route: ' + route.path)
@@ -47,6 +56,47 @@ async function host(connection: object, modern = false) {
 
 const owner = { principal: { kind: 'owner' } }
 const guest = { principal: { kind: 'guest' } }
+
+it('checks updates independently of wallet availability while keeping the current account on screen', async () => {
+  const fetcher = vi.fn<typeof fetch>(async url => {
+    if (String(url).endsWith('/latest')) return Response.json({ tag_name: 'v0.0.1' })
+    if (String(url).endsWith('/wallet')) return Response.json({ data: {
+      currency: { quota_per_unit: 500000, usd_exchange_rate: 7.3 },
+      wallet: { quota: 500000, used_quota: 0, request_count: 2 },
+    } })
+    throw new Error('unexpected request')
+  })
+  vi.stubGlobal('fetch', fetcher)
+  const { request, readRecord } = await host({}, true, vi.fn())
+  readRecord.mockResolvedValue({ kind: 'grant', payload: { token: 'test-only' } })
+  const initial = await request('status', owner)
+  expect(initial.body.wallet.balance).toBe(7.3)
+  const checked = await request('checkUpdate', owner)
+  expect(checked.body.wallet).toEqual(initial.body.wallet)
+  expect(checked.body.update.message).toContain('最新正式版')
+  expect(fetcher).toHaveBeenCalledTimes(2)
+})
+
+it.each(['installUpdate', 'enableUpdates'])('returns success when %s unloads its own host context', async action => {
+  const bytes = 'local test bundle'
+  const digest = 'sha256:' + createHash('sha256').update(bytes).digest('hex')
+  vi.stubGlobal('fetch', async (url: string) => url.endsWith('/latest')
+    ? Response.json({ tag_name: 'v1.0.0', assets: [{ name: 'dsh-guga-plugin-1.0.0.tgz', size: bytes.length, digest }] })
+    : new Response(bytes))
+  const install = vi.fn(async () => {
+    await plugin.dispose()
+    return { application: 'applied', changed: true }
+  })
+  const { request, plugin, routes, readRecord } = await host({}, true, install)
+  expect(await request(action, owner)).toMatchObject({
+    status: 200, body: { connected: false, update: {
+      enabled: action === 'enableUpdates', current: '1.0.0', installed: '1.0.0',
+    } },
+  })
+  expect(install).toHaveBeenCalledTimes(1)
+  expect(readRecord).toHaveBeenCalledTimes(1)
+  expect(routes.size).toBe(0)
+})
 
 it('only recognizes the exact authenticated operator on single-user 0.2.0 hosts', async () => {
   const operator = { id: 'operator' }
