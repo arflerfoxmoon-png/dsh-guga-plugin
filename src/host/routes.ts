@@ -3,6 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import type { Status } from '../protocol.ts'
 import type { Account } from './account.ts'
+import type { Predictions } from './predictions.ts'
 import type { Updates } from './updates.ts'
 import { GatewayError } from './gateway.ts'
 
@@ -39,7 +40,7 @@ function respond(res: ServerResponse, status: number, body: object) {
   res.end(JSON.stringify(body))
 }
 
-export function registerRoutes(ctx: Context, account: Account, status: (refreshWallet?: boolean) => Promise<Status>, getUpdates: () => Updates | undefined, refreshModels: () => Promise<void>): void {
+export function registerRoutes(ctx: Context, account: Account, status: (refreshWallet?: boolean) => Promise<Status>, getUpdates: () => Updates | undefined, refreshModels: () => Promise<void>, getPredictions: () => Predictions | undefined = () => undefined): void {
   async function update(run: (service: Updates) => Promise<void>): Promise<Status> {
     const service = getUpdates()
     if (!service) throw new GatewayError(503, '当前 DSH 未提供插件管理服务。')
@@ -50,7 +51,17 @@ export function registerRoutes(ctx: Context, account: Account, status: (refreshW
     await run(service)
     return { ...before, update: await service.snapshot() }
   }
+  async function prediction(enabled: boolean) {
+    const service = getPredictions()
+    if (!service) throw new GatewayError(503, '当前 DSH 未提供预测输入服务。')
+    await service.enable(enabled)
+    return status(false)
+  }
   const routes = {
+    prediction: undefined,
+    predict: undefined,
+    enablePrediction: () => prediction(true),
+    disablePrediction: () => prediction(false),
     refreshModels,
     checkUpdate: () => update(service => service.run('check')),
     installUpdate: () => update(service => service.run('install')),
@@ -63,7 +74,7 @@ export function registerRoutes(ctx: Context, account: Account, status: (refreshW
     logout: () => account.logout(),
   }
   for (const [action, mutate] of Object.entries(routes)) {
-    const method = mutate ? 'POST' : 'GET'
+    const method = mutate || action === 'predict' ? 'POST' : 'GET'
     ctx.effect(() => ctx.webServer.register({
       kind: 'exact', path: '/guga/' + action, auth: 'required',
       async handler(req, res, peer) {
@@ -76,6 +87,35 @@ export function registerRoutes(ctx: Context, account: Account, status: (refreshW
         if (req.method !== method) return respond(res, 405, { message: '请求方法不受支持。' })
         if (req.headers['x-dsh-guga'] !== '1') return respond(res, 403, { message: '请从 DSH 设置页操作。' })
         try {
+          if (action === 'prediction') return respond(res, 200, { enabled: await getPredictions()?.isEnabled() === true })
+          if (action === 'predict') {
+            const service = getPredictions()
+            if (!service || !await service.isEnabled()) return respond(res, 200, { text: '' })
+            if (req.headers['content-type']?.split(';')[0] !== 'application/json') return respond(res, 415, {})
+            const chunks: Buffer[] = []
+            let length = 0
+            for await (const chunk of req) {
+              const value = Buffer.from(chunk)
+              length += value.length
+              if (length > 3072) return respond(res, 413, {})
+              chunks.push(value)
+            }
+            let input: unknown
+            try { input = JSON.parse(Buffer.concat(chunks).toString('utf8')) }
+            catch { return respond(res, 400, {}) }
+            const closed = new AbortController()
+            const cancel = () => closed.abort()
+            res.once('close', cancel)
+            try {
+              if (res.destroyed) return
+              const signal = peer?.signal ? AbortSignal.any([closed.signal, peer.signal]) : closed.signal
+              const text = await service.predict(input, signal)
+              if (!res.destroyed) respond(res, 200, { text })
+              return
+            } finally {
+              res.off('close', cancel)
+            }
+          }
           const result = await mutate?.()
           if (action === 'refreshModels') return respond(res, 200, { ok: true })
           respond(res, 200, result ?? await status())

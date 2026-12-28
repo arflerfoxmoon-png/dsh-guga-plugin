@@ -48,6 +48,49 @@ export declare function catalogPage(routes: readonly PricingRoute[], search: Sea
             readonly statusTool: "guga_image_status";
             readonly protocol: import("./pricing.ts").ImageWire;
         } | {
+            sizes: string[];
+            defaultSize: string;
+            defaultAspectRatio: string;
+            aspectRatios: string[];
+            referenceMode: string;
+            count: 1;
+            promptMaxCharacters: 8000;
+            input: string[];
+            funding: "wallet";
+            referenceImages: boolean;
+            editing: boolean;
+            maxReferences: 0 | 1 | 10 | 6;
+            referenceTool: "guga_image_references" | undefined;
+            endpoints: {
+                readonly generate: "/v1/chat/completions" | "/v1/images/generations" | "/v1beta/models/{model}:generateContent";
+                readonly edit: "/v1/chat/completions" | "/v1/images/generations" | "/v1beta/models/{model}:generateContent" | "/v1/images/edits" | undefined;
+            };
+            testing?: boolean | undefined;
+            tool: "guga_generate_image";
+            statusTool: "guga_image_status";
+            protocol: import("./pricing.ts").ImageWire;
+        } | {
+            sizes: string[];
+            defaultSize: string;
+            aspectRatios: string[];
+            defaultAspectRatio: string;
+            count: 1;
+            promptMaxCharacters: 8000;
+            input: string[];
+            funding: "wallet";
+            referenceImages: boolean;
+            editing: boolean;
+            maxReferences: 0 | 1 | 10 | 6;
+            referenceTool: "guga_image_references" | undefined;
+            endpoints: {
+                readonly generate: "/v1/chat/completions" | "/v1/images/generations" | "/v1beta/models/{model}:generateContent";
+                readonly edit: "/v1/chat/completions" | "/v1/images/generations" | "/v1beta/models/{model}:generateContent" | "/v1/images/edits" | undefined;
+            };
+            testing?: boolean | undefined;
+            tool: "guga_generate_image";
+            statusTool: "guga_image_status";
+            protocol: import("./pricing.ts").ImageWire;
+        } | {
             promptStyle: string;
             negativePrompt: boolean;
             sizes: string[];
@@ -99,27 +142,6 @@ export declare function catalogPage(routes: readonly PricingRoute[], search: Sea
                 readonly '2:3': "1024x1536";
             };
             defaultSize: "1024x1024";
-            count: 1;
-            promptMaxCharacters: 8000;
-            input: string[];
-            funding: "wallet";
-            referenceImages: boolean;
-            editing: boolean;
-            maxReferences: 0 | 1 | 10 | 6;
-            referenceTool: "guga_image_references" | undefined;
-            endpoints: {
-                readonly generate: "/v1/chat/completions" | "/v1/images/generations" | "/v1beta/models/{model}:generateContent";
-                readonly edit: "/v1/chat/completions" | "/v1/images/generations" | "/v1beta/models/{model}:generateContent" | "/v1/images/edits" | undefined;
-            };
-            testing?: boolean | undefined;
-            tool: "guga_generate_image";
-            statusTool: "guga_image_status";
-            protocol: import("./pricing.ts").ImageWire;
-        } | {
-            sizes: string[];
-            defaultSize: string;
-            aspectRatios: string[];
-            defaultAspectRatio: string;
             count: 1;
             promptMaxCharacters: 8000;
             input: string[];

@@ -185,7 +185,8 @@ describe('image tool optional fields and delivery', () => {
           signal, { negative_prompt }, undefined, undefined, inputs)
         expect(fetcher).toHaveBeenCalledTimes(1)
         const init = fetcher.mock.calls[0]![1]!
-        expect(new Headers(init.headers).get('x-guga-image-keepalive')).toBe(route.imageWire === 'openai-image' ? '1' : null)
+        expect(new Headers(init.headers).get('x-guga-image-keepalive')).toBe(['openai-image', 'gemini-chat-image'].includes(route.imageWire!) ? '1' : null)
+        expect(new Headers(init.headers).get('x-guga-image-compact')).toBe(route.imageWire === 'openai-image' ? '1' : null)
         if (init.body instanceof FormData) {
           expect(init.body.has('negative_prompt')).toBe(false)
         } else {
@@ -276,4 +277,34 @@ describe('image tool optional fields and delivery', () => {
     }
   })
 
+})
+
+describe('consolidated image families', () => {
+  const names = ['GPT-Image-按次', 'Nano-Banana-按次', 'Krea2']
+  const merged = parsePricing({ data: [
+    ...models([...gpt, ...gpt.map(name => name + '-4k')], ['image-generation'], [names[0]!]),
+    ...models(['gemini-3-pro-image', 'gemini-nano-banana-3-8k'], ['image-generation'], [names[1]!]),
+    ...models(['krea-2-large', 'krea-2-medium', 'krea-2-turbo'], ['image-generation'], [names[2]!]),
+  ], group_refs: Object.fromEntries(names.map((s, i) => [s, '#' + (i + 8)])) }, defaultCurrency)
+
+  it.each(merged.map(route => [route.model, route] as const))('%s submits one request with the selected tier', async (model, route) => {
+    const attachments = { saveImage: vi.fn(async () => ({ bytes: bytes.length }) as never), saveFile: vi.fn() }
+    const fetcher = vi.fn<typeof fetch>(async () => Response.json({ data: [{ b64_json: png }] }))
+    const krea = model.startsWith('krea-')
+    const gptImage = model.startsWith('gpt-image')
+    await generateImage(fetcher, baseURL, 'fixture', [route], attachments, route.id, 'sky', new AbortController().signal, { aspect_ratio: '16:9' })
+    expect(fetcher).toHaveBeenCalledOnce()
+    const init = fetcher.mock.calls[0]![1]!
+    const body = JSON.parse(String(init.body))
+    expect(body.model).toBe(model)
+    expect(new Headers(init.headers).get('x-guga-image-keepalive')).toBe('1')
+    if (gptImage) {
+      expect(body.size).toBe(model.endsWith('-4k') ? '3840x2160' : '1280x720')
+      expect(Boolean(body.stream)).toBe(/2\.[56]/.test(model))
+    } else if (krea) {
+      expect(body).toMatchObject({ size: '1K', response_format: 'b64_json', aspect_ratio: '16:9' })
+    } else {
+      expect(body.image_config.image_size).toBe(model.endsWith('-8k') ? '8K' : '1K')
+    }
+  })
 })

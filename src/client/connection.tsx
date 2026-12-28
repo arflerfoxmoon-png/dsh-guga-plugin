@@ -1,10 +1,11 @@
 import { useEffect, useId, useState } from 'react'
 import type { Status, UpdateState } from '../protocol.ts'
+import { publishPrediction } from './prediction.tsx'
 import { refreshModels } from './refresh-models.ts'
 import { GugaSection } from './GugaSection.tsx'
 
 type UpdateAction = 'checkUpdate' | 'installUpdate' | 'enableUpdates' | 'disableUpdates'
-type Action = 'authorize' | 'cancel' | 'open' | 'logout' | UpdateAction
+type Action = 'authorize' | 'cancel' | 'open' | 'logout' | 'enablePrediction' | 'disablePrediction' | UpdateAction
 type Busy = Action | 'refresh' | 'wallet' | undefined
 
 function validEndpoint(value: unknown) {
@@ -25,6 +26,7 @@ async function request(action?: Action): Promise<Status> {
   if (typeof body?.connected !== 'boolean' || !validEndpoint(body.baseURL)) {
     throw new Error('未收到咕嘎插件的连接状态。请确认插件已启用并重启 DSH。')
   }
+  if (typeof body.prediction === 'boolean') publishPrediction(body.prediction)
   return body
 }
 
@@ -73,6 +75,7 @@ export function GugaConnection() {
   const [error, setError] = useState('')
   const [action, setAction] = useState<Busy>()
   const busy = !!action
+  const predictionHint = useId()
   const [copied, setCopied] = useState(false)
   const [reload, setReload] = useState(0)
   const [notice, setNotice] = useState('')
@@ -171,6 +174,17 @@ export function GugaConnection() {
       <div><button type="button" className="guga-primary" disabled={busy} onClick={() => void act('authorize')}>连接咕嘎账号</button></div>
     </>}
     {status.authError && <p role="alert">{status.authError}</p>}
+    {!pending && typeof status.prediction === 'boolean' && <section className="guga-updates" aria-label="预测输入">
+      <div className="guga-update-row">
+        <label className="guga-switch">
+          AI 预测输入
+          <input type="checkbox" role="switch" checked={status.prediction}
+            disabled={busy} aria-describedby={predictionHint}
+            onChange={e => void act(e.target.checked ? 'enablePrediction' : 'disablePrediction')}/>
+        </label>
+        <small id={predictionHint}>每轮回答后，使用当前对话模型额外请求一次，按模型计费。仅发送本轮问答的文字摘录。Tab 采用，Esc 忽略，不会自动发送。</small>
+      </div>
+    </section>}
     {status.update && !pending && <UpdateControls update={status.update} busy={action} act={act}/>}
     {error && <p role="alert">{error}</p>}
   </div>}/>

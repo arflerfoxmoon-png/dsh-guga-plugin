@@ -8,7 +8,7 @@ import { attributionHeaders, type Message } from '@deepseek-ai/dsh-llm'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { array, GatewayError, object, str, type Fetch } from './gateway.ts'
 import { downloadImage, imageURL, maxImageBytes } from './image-download.ts'
-import { imagePromptLimit, imageReferenceLimit, imageSettings, novelDimensions, referenceMaxBytes, type ImageOptions } from './image-rules.ts'
+import { imagePromptLimit, imageReferenceLimit, imageSettings, isKrea, novelDimensions, referenceMaxBytes, type ImageOptions } from './image-rules.ts'
 import { groupHeaders, type PricingRoute } from './pricing.ts'
 
 const deadline = 8 * 60_000
@@ -19,7 +19,7 @@ type ReferenceImage = { data: Uint8Array; mediaType: 'image/png' | 'image/jpeg' 
 
 function imageRequest(route: PricingRoute, prompt: string, options: ImageOptions, references: readonly ReferenceImage[]) {
   const { model } = route
-  const stream = /^gpt-image-2\.[56]-(flare|sunburst)$/.test(model)
+  const stream = /^gpt-image-2\.[56]-(flare|sunburst)(?:-4k)?$/.test(model)
   const { size, ratio, canvas } = imageSettings(route, options)
   const negative = options.negative_prompt?.trim()
   const encode = (image: ReferenceImage) => Buffer.from(image.data).toString('base64')
@@ -64,6 +64,10 @@ function imageRequest(route: PricingRoute, prompt: string, options: ImageOptions
       if (negative) body.set('negative_prompt', negative)
     } else if (size) body.set('size', size)
     body.set('response_format', 'b64_json')
+    if (isKrea(model)) {
+      body.set('reference_mode', 'source')
+      body.set('aspect_ratio', ratio ?? '1:1')
+    }
     const field = references.length === 1 ? 'image' : 'image[]'
     for (const [index, image] of references.entries()) {
       body.append(field, new Blob([new Uint8Array(image.data)], { type: image.mediaType }), 'reference-' + (index + 1) + '.' + formats[image.mediaType])
@@ -71,7 +75,8 @@ function imageRequest(route: PricingRoute, prompt: string, options: ImageOptions
     return { path: '/v1/images/edits', body }
   }
   return { path: '/v1/images/generations',
-    body: { model, prompt, n: 1, ...(stream && { stream }), ...(size && { size }), ...(model.startsWith('gpt-image-') && { response_format: 'b64_json' }) } }
+    body: { model, prompt, n: 1, ...(stream && { stream }), ...(size && { size }), ...(model.startsWith('gpt-image-') && { response_format: 'b64_json' }),
+      ...(isKrea(model) && { response_format: 'b64_json', aspect_ratio: ratio ?? '1:1' }) } }
 }
 
 async function readResponse(response: Response, limit: number) {
@@ -172,7 +177,8 @@ export async function generateImage(
       ...attributionHeaders(), ...groupHeaders(route.groupRef), authorization: 'Bearer ' + key,
       ...(!multipart && { 'content-type': 'application/json' }), accept: 'application/json, text/event-stream',
       ...(route.imageWire === 'gemini-image' && { 'x-goog-api-key': key }),
-      ...(route.imageWire === 'openai-image' && route.model.startsWith('gpt-image-') && { 'x-guga-image-keepalive': '1' }),
+      ...((route.imageWire === 'gemini-chat-image' || isKrea(route.model)) && { 'x-guga-image-keepalive': '1' }),
+      ...(route.imageWire === 'openai-image' && route.model.startsWith('gpt-image-') && { 'x-guga-image-keepalive': '1', 'x-guga-image-compact': '1' }),
     },
     body: multipart ? requestBody : JSON.stringify(requestBody),
   }).catch(error => {

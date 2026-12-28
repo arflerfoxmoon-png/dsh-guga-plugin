@@ -94,7 +94,7 @@ export function parsePricing(body: unknown, currency: Currency): PricingRoute[] 
     const family = model.toLowerCase().split('/').at(-1) ?? ''
     const video = family === 'minimax-h3-lh'
     const imageWire: ImageWire | undefined = /^nai-diffusion-/.test(family) ? 'novelai-image'
-      : /^gemini-nano-banana-/.test(family) ? 'gemini-chat-image'
+      : /^gemini-nano-banana-/.test(family) || (/^gemini-.*-image(?:-|$)/.test(family) && strings(row.enable_groups).includes('Nano-Banana-按次')) ? 'gemini-chat-image'
       : /^gemini-.*-image(?:-|$)/.test(family) ? (endpoints.includes('openai') && !endpoints.includes('gemini') ? 'gemini-chat-image' : 'gemini-image')
       : endpoints.includes('image-generation') || /^gpt-image-/.test(family) ? 'openai-image' : undefined
     if (!model || (!video && !imageWire && (/^(image|video|audio|embedding|rerank|speech)/.test(kind) ||

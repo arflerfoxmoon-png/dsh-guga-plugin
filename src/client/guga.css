@@ -268,3 +268,37 @@
 @media (pointer: coarse) {
   .guga-model-row { min-height: 44px; }
 }
+
+/* Keep the host's exact text inset and font without editing the draft. */
+[data-composer-placeholder]:has(> .guga-prediction) { visibility: hidden; }
+.guga-prediction {
+  visibility: visible;
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  max-inline-size: 100%;
+  display: inline-flex;
+  gap: .65em;
+  align-items: center;
+  pointer-events: auto;
+  cursor: pointer;
+  user-select: none;
+  font: inherit;
+  color: inherit;
+}
+.guga-prediction > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.guga-prediction kbd {
+  flex: none; display: inline-flex; align-items: center; border-radius: 5px;
+  border: 1px solid color-mix(in srgb, currentColor 32%, transparent);
+  font: inherit; font-size: .82em; font-weight: 500; line-height: 1.5;
+  padding-inline: .48em;
+}
+.guga-prediction-announcement {
+  position: absolute; inline-size: 1px; block-size: 1px; clip-path: inset(50%); overflow: hidden;
+}
+.guga-prediction .guga-tap { display: none; }
+@media (pointer: coarse) {
+  .guga-prediction .guga-tab { display: none; }
+  .guga-prediction .guga-tap { display: inline; }
+  .guga-prediction { padding-block-end: .5em; }
+}

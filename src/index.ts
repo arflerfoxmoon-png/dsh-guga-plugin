@@ -15,6 +15,7 @@ import { registerCatalogTool } from './host/catalog-tool.ts'
 import { endpoint, GatewayError, object, str } from './host/gateway.ts'
 import { registerImageTool } from './host/image-tool.ts'
 import { Catalog } from './host/pricing.ts'
+import { Predictions, type Agent } from './host/predictions.ts'
 import { registerRoutes } from './host/routes.ts'
 
 export const name = 'guga'
@@ -38,6 +39,16 @@ export function apply(ctx: Context, config: Options): void {
     if (forwardsModels) ctx.emit('llm/models-updated', PROVIDER)
     else registration.replace([PROVIDER])
   })
+  let predictions: Predictions | undefined
+  ctx.inject(['agents', 'profileContext'], scope => {
+    const profile = scope.get('profileContext') as { dir?: string }
+    const agents = scope.get('agents') as unknown as { get(id: string): Agent | undefined }
+    if (!profile?.dir || typeof agents?.get !== 'function' || typeof ctx.llm.prepareCall !== 'function') return
+    const service = new Predictions(profile.dir, ctx.llm, id => agents.get(id))
+    predictions = service
+    scope.effect(() => () => { service.dispose(); if (predictions === service) predictions = undefined })
+  })
+
   let updates: Updates | undefined
   ctx.inject(['profileContext', 'pluginManager'], scope => {
     const profile = scope.get('profileContext') as { dir: string }
@@ -105,6 +116,7 @@ export function apply(ctx: Context, config: Options): void {
   async function status(refreshWallet = true): Promise<Status> {
     const key = await account.key()
     const result: Status = {
+      prediction: predictions ? await predictions.isEnabled() : undefined,
       update: updates ? await updates.snapshot() : { current: version, enabled: false, supported: false },
       baseURL, directEndpoint: DIRECT_ENDPOINT, directLink: false,
       customEndpoint: { enabled: false, url: '' }, antiDegrade: false,
@@ -128,7 +140,7 @@ export function apply(ctx: Context, config: Options): void {
     const key = await account.key()
     if (!key || !registration) throw new GatewayError(401, '请先连接咕嘎账户。')
     await catalog.refresh(key)
-  }))
+  }, () => predictions))
   ctx.inject(['tools'], scope => bindTools(scope, track =>
     registerCatalogTool(scope, async () => catalog.routes(await account.key()), track)))
   ctx.inject(['tools', 'attachments'], scope => bindTools(scope, track =>

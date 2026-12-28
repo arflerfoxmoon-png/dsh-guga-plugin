@@ -7,6 +7,7 @@ import type { SlotCore } from '@deepseek-ai/dsh-client-ui-slots'
 import { GugaConnection } from './connection.tsx'
 import { Emblem } from './components.tsx'
 import { mountModelOverride } from './model-compat.ts'
+import { PredictionOverlay } from './prediction.tsx'
 import { ModelMenu } from './model-menu.tsx'
 import { DISPLAY_NAME } from '../protocol.ts'
 
@@ -28,9 +29,16 @@ export function apply(ctx: Context): void {
   // directory reads remote.session there even before the first selection.
   ctx.inject(['slots', 'modelDirectories', 'sessions', 'remote', 'remote.session'], scope => {
     const slots = scope.get('slots') as SlotCore & {
-      inject(slot: 'conversation.input.model', mount: () => () => void): void
+      inject(slot: 'conversation.input.model' | 'conversation.input.overlay', mount: () => () => void): void
     }
     const sessions = scope.get('sessions') as unknown as ISessions
+    slots.inject('conversation.input.overlay', () => slots.register({
+      name: 'conversation.input.overlay', id: 'guga-prediction',
+      inject(sessionId) {
+        const id = sessionId as Parameters<typeof scope.modelDirectories.directoryFor>[0]
+        return { directory: scope.modelDirectories.directoryFor(id).store }
+      },
+    }, PredictionOverlay))
     slots.inject('conversation.input.model', () => mountModelOverride(slots, () => slots.register({
       name: 'conversation.input.model',
       priority: -10,

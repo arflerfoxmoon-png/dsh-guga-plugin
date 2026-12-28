@@ -79,6 +79,7 @@ export interface UpdateState {
     message?: string;
 }
 export interface Status extends EndpointState {
+    prediction?: boolean;
     update?: UpdateState;
     connected: boolean;
     wallet?: Wallet;

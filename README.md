@@ -2,6 +2,12 @@
 
 在对话输入框打开模型选择器，依次选择「咕嘎 API → 系列 → 模型 → 分组」。同名模型在不同分组是独立路由。搜索框也可直接按模型名、分组名或倍率查找。
 
+**0.3.17** 在「设置 → 咕嘎 API」增加了「AI 预测输入」，默认关闭。开启后，当前会话完成一轮回答且输入框为空时，插件会使用当前对话模型预测一句追问，最多额外调用一次，费用按该模型和分组计算。按 Tab 或点击灰色建议填入草稿，按 Esc 忽略。采用建议后仍可编辑，需要自己发送。
+
+预测只使用最近一轮用户消息和最终回答的文字摘录，不读取草稿、思考过程、工具结果或附件。开关保存在当前 DSH 配置中，插件不把建议加入对话历史。未提供所需会话接口的旧版 DSH 不显示该功能。
+
+生图分组合并后，请先刷新模型目录。GPT Image 的 4K 档使用带 `-4k` 的模型名，香蕉 8K 档使用 `-8k`。Krea 2 支持 1K 文生图和单图编辑，风格参考及情绪板可在站内工作台使用。Gemini 兼容线路和 Krea 2 请求支持等待保活。
+
 **0.3.16** 生图时会忽略空白的负面提示词，避免 Gemini 和 GPT Image 在提交前被误拦截。非空负面提示词仍仅限 NovelAI，最多 8000 字符。GPT Image 请求支持等待期间的连接保活。再次查询未完成的同一任务时会提示是否已重新提交，请先查看用量记录，再决定是否重新付费生成。
 
 **0.3.15** 改进了 Responses 流式请求的错误提示。失败时可用提示中的请求 ID 在咕嘎「使用日志 → 通用日志」核对单笔记录。插件只显示已识别的错误码，不转述上游原始报错。
@@ -28,6 +34,7 @@
 | --- | --- | --- |
 | GPT Image 2、2.5、2.6 | `/v1/images/generations` | `/v1/images/edits`，路由上限见模型目录 |
 | Gemini 3 Pro Image、3.1 Flash Image | 兼容线路用 `/v1/chat/completions`，原生线路用 `generateContent` | 对应线路使用同一接口，路由上限见模型目录 |
+| Krea 2 Turbo、Medium、Large | `/v1/images/generations` | `/v1/images/edits`，一张原图 |
 | NovelAI 4.5、5 | `/v1/chat/completions` 的绘图请求 | `/v1/images/edits`，以模型目录的路由限制为准 |
 
 `guga_catalog` 按分组列出插件实际使用的生图和编辑接口，以及可用分辨率和参数。兼容线路的上游可能自行决定输出画布。
@@ -63,13 +70,13 @@
 发布包地址
 
 ```text
-https://github.com/arflerfoxmoon-png/dsh-guga-plugin/releases/download/v0.3.16/dsh-guga-plugin-0.3.16.tgz
+https://github.com/arflerfoxmoon-png/dsh-guga-plugin/releases/download/v0.3.17/dsh-guga-plugin-0.3.17.tgz
 ```
 
 DSH Web 用户可以在终端安装同一发布包。
 
 ```powershell
-dsh plugin --profile web add https://github.com/arflerfoxmoon-png/dsh-guga-plugin/releases/download/v0.3.16/dsh-guga-plugin-0.3.16.tgz
+dsh plugin --profile web add https://github.com/arflerfoxmoon-png/dsh-guga-plugin/releases/download/v0.3.17/dsh-guga-plugin-0.3.17.tgz
 dsh web
 ```
 
@@ -80,7 +87,7 @@ dsh web
 pnpm install --frozen-lockfile
 pnpm run build
 npm pack
-dsh plugin --profile web add (Resolve-Path ./dsh-guga-plugin-0.3.16.tgz).Path
+dsh plugin --profile web add (Resolve-Path ./dsh-guga-plugin-0.3.17.tgz).Path
 dsh web
 ```
 
