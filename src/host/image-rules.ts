@@ -66,7 +66,10 @@ export function imageSettings(route: PricingRoute, options: ImageOptions) {
   if (options.aspect_ratio && !aspectRatios?.includes(options.aspect_ratio)) {
     throw new Error('该路由不支持所选宽高比，请查看 guga_catalog。')
   }
-  if (options.negative_prompt !== undefined && (route.imageWire !== 'novelai-image' || options.negative_prompt.length > imagePromptLimit)) {
+  // Some tool clients fill every optional string, even on non-NovelAI routes.
+  const negative = options.negative_prompt
+  if (negative != null && (typeof negative !== 'string' ||
+    (negative.trim() && (route.imageWire !== 'novelai-image' || negative.length > imagePromptLimit)))) {
     throw new Error('负面提示词仅支持 NovelAI，最多 8000 字符。')
   }
   if ('sizeByAspectRatio' in rules && rules.sizeByAspectRatio) {

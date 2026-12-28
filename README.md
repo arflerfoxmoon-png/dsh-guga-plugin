@@ -2,6 +2,8 @@
 
 在对话输入框打开模型选择器，依次选择「咕嘎 API → 系列 → 模型 → 分组」。同名模型在不同分组是独立路由。搜索框也可直接按模型名、分组名或倍率查找。
 
+**0.3.16** 生图时会忽略空白的负面提示词，避免 Gemini 和 GPT Image 在提交前被误拦截。非空负面提示词仍仅限 NovelAI，最多 8000 字符。GPT Image 请求支持等待期间的连接保活。再次查询未完成的同一任务时会提示是否已重新提交，请先查看用量记录，再决定是否重新付费生成。
+
 **0.3.15** 改进了 Responses 流式请求的错误提示。失败时可用提示中的请求 ID 在咕嘎「使用日志 → 通用日志」核对单笔记录。插件只显示已识别的错误码，不转述上游原始报错。
 
 收到部分输出或非零用量后，插件会阻止 DSH 默认策略因临时服务错误再次提交本轮请求。自定义的强制重试策略仍可能重发。上游报告用量时，插件会将其传给 DSH，实际扣费以站点记录为准。流提前结束或工具参数不完整时，不会将工具调用标为成功。
@@ -61,13 +63,13 @@
 发布包地址
 
 ```text
-https://github.com/arflerfoxmoon-png/dsh-guga-plugin/releases/download/v0.3.15/dsh-guga-plugin-0.3.15.tgz
+https://github.com/arflerfoxmoon-png/dsh-guga-plugin/releases/download/v0.3.16/dsh-guga-plugin-0.3.16.tgz
 ```
 
 DSH Web 用户可以在终端安装同一发布包。
 
 ```powershell
-dsh plugin --profile web add https://github.com/arflerfoxmoon-png/dsh-guga-plugin/releases/download/v0.3.15/dsh-guga-plugin-0.3.15.tgz
+dsh plugin --profile web add https://github.com/arflerfoxmoon-png/dsh-guga-plugin/releases/download/v0.3.16/dsh-guga-plugin-0.3.16.tgz
 dsh web
 ```
 
@@ -78,7 +80,7 @@ dsh web
 pnpm install --frozen-lockfile
 pnpm run build
 npm pack
-dsh plugin --profile web add (Resolve-Path ./dsh-guga-plugin-0.3.15.tgz).Path
+dsh plugin --profile web add (Resolve-Path ./dsh-guga-plugin-0.3.16.tgz).Path
 dsh web
 ```
 

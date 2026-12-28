@@ -21,6 +21,7 @@ function imageRequest(route: PricingRoute, prompt: string, options: ImageOptions
   const { model } = route
   const stream = /^gpt-image-2\.[56]-(flare|sunburst)$/.test(model)
   const { size, ratio, canvas } = imageSettings(route, options)
+  const negative = options.negative_prompt?.trim()
   const encode = (image: ReferenceImage) => Buffer.from(image.data).toString('base64')
   if (route.imageWire === 'gemini-image') {
     const parts = [{ text: prompt }, ...references.map(image =>
@@ -42,7 +43,7 @@ function imageRequest(route: PricingRoute, prompt: string, options: ImageOptions
         ...(size && { image_config: { image_size: size, aspect_ratio: ratio } }) } }
   }
   if (route.imageWire === 'novelai-image' && !references.length) {
-    const drawing = { prompt, negative_prompt: options.negative_prompt?.trim() ?? '', size: novelDimensions(size, ratio),
+    const drawing = { prompt, ...(negative && { negative_prompt: negative }), size: novelDimensions(size, ratio),
       n_samples: 1, steps: 28, scale: 5, quality: false,
       uc_preset: 'none', seed: randomInt(0x1_0000_0000), sampler: 'k_euler_ancestral', noise_schedule: 'karras', image_format: 'png' }
     return { path: '/v1/chat/completions',
@@ -60,7 +61,7 @@ function imageRequest(route: PricingRoute, prompt: string, options: ImageOptions
     if (stream) body.set('stream', 'true')
     if (route.imageWire === 'novelai-image') {
       body.set('size', novelDimensions(size, ratio).join('x'))
-      if (options.negative_prompt) body.set('negative_prompt', options.negative_prompt)
+      if (negative) body.set('negative_prompt', negative)
     } else if (size) body.set('size', size)
     body.set('response_format', 'b64_json')
     const field = references.length === 1 ? 'image' : 'image[]'
@@ -171,6 +172,7 @@ export async function generateImage(
       ...attributionHeaders(), ...groupHeaders(route.groupRef), authorization: 'Bearer ' + key,
       ...(!multipart && { 'content-type': 'application/json' }), accept: 'application/json, text/event-stream',
       ...(route.imageWire === 'gemini-image' && { 'x-goog-api-key': key }),
+      ...(route.imageWire === 'openai-image' && route.model.startsWith('gpt-image-') && { 'x-guga-image-keepalive': '1' }),
     },
     body: multipart ? requestBody : JSON.stringify(requestBody),
   }).catch(error => {
@@ -206,6 +208,8 @@ export async function generateImage(
     } else payload = object(JSON.parse(text))
   }
   catch { throw new GatewayError(502, '咕嘎返回了无法读取的生图响应') }
+  // A keepalive can precede a terminal JSON error on an already-open HTTP 200.
+  if (payload.error) throw new GatewayError(502, '咕嘎生图失败。请先查看站内用量记录，再决定是否重试。')
   let deliveryFailed = false
   const downloadSignal = AbortSignal.any([signal, AbortSignal.timeout(45_000)])
   for (const source of imageSources(payload)) {
@@ -386,7 +390,7 @@ export function registerImageTool(ctx: Context, baseURL: string, key: () => Prom
       prompt: { type: 'string', required: true, description: 'Text prompt for one new image.' },
       size: { type: 'string', description: 'Output size from the route’s image rules. Omit for the route default.' },
       aspect_ratio: { type: 'string', description: 'Width:height from the route’s image rules.' },
-      negative_prompt: { type: 'string', description: 'Optional negative prompt, only for NovelAI.' },
+      negative_prompt: { type: 'string', description: 'NovelAI only, up to 8000 characters. Omit for all other models. Empty values are ignored.' },
       reference_image_ids: { type: 'array', items: { type: 'string' }, description: 'Ordered image IDs from guga_image_references.' },
       use_latest_uploads: { type: 'boolean', description: 'Use the images attached to the latest user message in order.' },
       new_generation: { type: 'boolean', description: 'True only if the user explicitly requested a fresh paid generation with the same parameters.' },
@@ -432,7 +436,13 @@ export function registerImageTool(ctx: Context, baseURL: string, key: () => Prom
         if (job.receipt.state !== 'pending' && now - job.started > 30 * 60_000) jobs.delete(id)
       }
       const previous = [...jobs.values()].reverse().find(job => job.owner === owner && job.fingerprint === fingerprint)
-      if (previous && (previous.receipt.state === 'pending' || !new_generation)) return JSON.stringify(previous.receipt)
+      if (previous && (previous.receipt.state === 'pending' || !new_generation)) {
+        if (previous.receipt.state === 'incomplete') {
+          return JSON.stringify({ ...previous.receipt, reused: true,
+            message: [previous.receipt.message, '已返回上次任务回执，未再次提交。请先核对用量，用户确认重新付费生成后再设置 new_generation=true。'].filter(Boolean).join(' ') })
+        }
+        return JSON.stringify(previous.receipt)
+      }
       const jobId = randomUUID()
       const receipt: JobReceipt = { jobId, state: 'pending', model: selected.model, group: selected.group, usageLogs: usageLogs() }
       const done = generateImage(fetch, baseURL, token, routes, ctx.attachments, route, text, lifetime.signal, options, requestId => {

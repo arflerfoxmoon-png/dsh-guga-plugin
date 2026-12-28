@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { catalogPage } from '../src/host/catalog-tool.ts'
 import { imageURL, isPublicImageAddress } from '../src/host/image-download.ts'
-import { generateImage } from '../src/host/image-tool.ts'
+import { generateImage, registerImageTool } from '../src/host/image-tool.ts'
 import { defaultCurrency, parsePricing } from '../src/host/pricing.ts'
 
 const baseURL = 'https://guga.example'
@@ -160,4 +160,120 @@ it.each(['flare', 'sunburst'])('reads %s final SSE image after a heartbeat', asy
   }, route.id, 'draw', new AbortController().signal)
   expect(JSON.parse(String(fetcher.mock.calls[0]![1]!.body)).stream).toBe(true)
   expect(fetcher).toHaveBeenCalledOnce()
+})
+
+describe('image tool optional fields and delivery', () => {
+  const geminiChat = routes.find(row => row.model === 'gemini-3.1-flash-image')!
+  const geminiNative = { ...geminiChat, imageWire: 'gemini-image' as const }
+  const ordinary = routes.find(row => row.model === 'gpt-image-2')!
+  const flare = routes.find(row => row.model === 'gpt-image-2.5-flare')!
+  const nai = routes.find(row => row.imageWire === 'novelai-image')!
+  const reference = [{ data: bytes, mediaType: 'image/png' as const }]
+  const attachments = {
+    saveImage: async () => ({ mediaType: 'image/png', bytes: bytes.length }) as never,
+    saveFile: vi.fn(),
+  }
+  const signal = new AbortController().signal
+  const response = () => new Response(' \n\n' + JSON.stringify({ data: [{ b64_json: png }] }),
+    { headers: { 'content-type': 'application/json', 'x-oneapi-request-id': 'image-fixture' } })
+
+  for (const route of [geminiChat, geminiNative, ordinary, flare, nai]) {
+    it.each(['', '  \r\n\t\u3000'])('omits blank negative_prompt on ' + route.imageWire + ' ' + route.model + ' (%j)', async negative_prompt => {
+      for (const inputs of [[], reference]) {
+        const fetcher = vi.fn<typeof fetch>(async () => response())
+        const result = await generateImage(fetcher, baseURL, 'fixture', [route], attachments, route.id, 'draw',
+          signal, { negative_prompt }, undefined, undefined, inputs)
+        expect(fetcher).toHaveBeenCalledTimes(1)
+        const init = fetcher.mock.calls[0]![1]!
+        expect(new Headers(init.headers).get('x-guga-image-keepalive')).toBe(route.imageWire === 'openai-image' ? '1' : null)
+        if (init.body instanceof FormData) {
+          expect(init.body.has('negative_prompt')).toBe(false)
+        } else {
+          expect(String(init.body)).not.toContain('negative_prompt')
+        }
+        expect(result.requestId).toBe('image-fixture')
+        expect(result.attachment).toBeDefined()
+      }
+    })
+  }
+
+  it('keeps a valid NovelAI negative prompt at the limit and rejects invalid ones before sending', async () => {
+    const fetcher = vi.fn<typeof fetch>(async () => response())
+    const submit = (route: typeof ordinary, negative_prompt: string) =>
+      generateImage(fetcher, baseURL, 'fixture', [route], attachments, route.id, 'draw', signal, { negative_prompt })
+    await expect(submit(geminiChat, 'visible')).rejects.toThrow(/NovelAI/)
+    await expect(submit(geminiNative, 'visible')).rejects.toThrow(/NovelAI/)
+    await expect(submit(ordinary, 'visible')).rejects.toThrow(/NovelAI/)
+    await expect(submit(nai, 'n'.repeat(8001))).rejects.toThrow(/8000/)
+    expect(fetcher).not.toHaveBeenCalled()
+    await submit(nai, 'n'.repeat(8000))
+    const msg = JSON.parse(String(fetcher.mock.calls[0]![1]!.body)).messages[0]
+    expect(JSON.parse(msg.content).negative_prompt).toBe('n'.repeat(8000))
+  })
+
+  it('treats a terminal error after a JSON heartbeat as a failure without replaying the charge or displaying the raw upstream text', async () => {
+    const fetcher = vi.fn<typeof fetch>(async () => new Response('\n\n{"error":{"message":"private upstream text"}}',
+      { headers: { 'content-type': 'application/json', 'x-oneapi-request-id': 'failed-image' } }))
+    const seen = vi.fn()
+    const error = await generateImage(fetcher, baseURL, 'fixture', [ordinary], attachments, ordinary.id, 'test', signal, {}, seen)
+      .catch((e: Error) => e)
+    expect(error).toBeInstanceOf(Error)
+    expect((error as Error).message).toContain('生图失败')
+    expect((error as Error).message).not.toContain('private upstream text')
+    expect(seen).toHaveBeenCalledWith('failed-image')
+    expect(fetcher).toHaveBeenCalledTimes(1)
+  })
+
+  it('accepts a blank field in the registered tool, reuses the same job when omitted and never automatically duplicates a paid call', async () => {
+    type Tool = { name: string; execute: (args: object, env: { signal: AbortSignal }) => Promise<string> }
+    const tools = new Map<string, Tool>()
+    const dispose: Array<() => void> = []
+    const ctx = { attachments, tools: { register(tool: Tool) { tools.set(tool.name, tool); return () => tools.delete(tool.name) } } }
+    const fetcher = vi.fn<typeof fetch>(async () => response())
+    vi.stubGlobal('fetch', fetcher)
+    try {
+      registerImageTool(ctx as never, baseURL, async () => 'fixture', async () => [geminiChat], fn => dispose.push(fn))
+      const tool = tools.get('guga_generate_image')!
+      const params = { route: geminiChat.id, prompt: 'draw' }
+      const receipt = JSON.parse(await tool.execute({ ...params, negative_prompt: ' \t ' }, { signal }))
+      const next = JSON.parse(await tool.execute(params, { signal }))
+      expect(next.jobId).toBe(receipt.jobId)
+      const status = JSON.parse(await tools.get('guga_image_status')!.execute({ job_id: receipt.jobId }, { signal }))
+      expect(status.state).toBe('completed')
+      expect(fetcher).toHaveBeenCalledTimes(1)
+      expect(String(fetcher.mock.calls[0]![1]!.body)).not.toContain('negative_prompt')
+    } finally {
+      dispose.forEach(fn => fn())
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('explains why a failed receipt was reused and only creates the next job on explicit approval', async () => {
+    type Tool = { name: string; execute: (args: object, env: { signal: AbortSignal }) => Promise<string> }
+    const tools = new Map<string, Tool>()
+    const dispose: Array<() => void> = []
+    const ctx = { attachments, tools: { register(tool: Tool) { tools.set(tool.name, tool); return () => tools.delete(tool.name) } } }
+    const fetcher = vi.fn<typeof fetch>(async () => response()).mockResolvedValueOnce(new Response('\n{"error":{"code":"timeout"}}'))
+    vi.stubGlobal('fetch', fetcher)
+    try {
+      registerImageTool(ctx as never, baseURL, async () => 'fixture', async () => [ordinary], fn => dispose.push(fn))
+      const submit = async (new_generation?: boolean) => JSON.parse(await tools.get('guga_generate_image')!.execute(
+        { route: ordinary.id, prompt: 'draw', ...(new_generation === undefined ? {} : { new_generation }) }, { signal }))
+      const status = async (job_id: string) => JSON.parse(await tools.get('guga_image_status')!.execute({ job_id }, { signal }))
+      const first = await submit()
+      expect(await status(first.jobId)).toMatchObject({ state: 'incomplete' })
+      const repeat = await submit()
+      expect(repeat).toMatchObject({ jobId: first.jobId, state: 'incomplete', reused: true })
+      expect(repeat.message).toContain('未再次提交')
+      expect(fetcher).toHaveBeenCalledTimes(1)
+      const retry = await submit(true)
+      expect(retry.jobId).not.toBe(first.jobId)
+      expect(await status(retry.jobId)).toMatchObject({ state: 'completed' })
+      expect(fetcher).toHaveBeenCalledTimes(2)
+    } finally {
+      dispose.forEach(fn => fn())
+      vi.unstubAllGlobals()
+    }
+  })
+
 })
