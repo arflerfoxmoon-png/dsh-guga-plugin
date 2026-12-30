@@ -1,6 +1,16 @@
 # 咕嘎 DSH 插件
 
-在对话输入框打开模型选择器，依次选择「咕嘎 API → 系列 → 模型 → 分组」。同名模型在不同分组是独立路由。搜索框也可直接按模型名、分组名或倍率查找。
+**0.3.18** 适配了 DSH 0.4，并更新了模型选择器。咕嘎 API、官方 API 和自定义 API 都可以在左栏筛选系列，在右栏选择模型下的分组或来源。只有咕嘎 API 使用咕嘎标志、等高线和品牌色，其他来源沿用 DSH 的外观。
+
+可以直接搜索模型、分组、来源或倍率，多个关键词用空格分隔。搜索时点「全部来源」可跨来源查找。用 ↑ ↓ 移动焦点，← → 在两栏间切换，按 Enter 选择。Esc 先清空搜索，再关闭菜单。当前模型支持调整推理力度时，选项会显示在菜单底部。
+
+### 常用排序
+
+- 从升级后的成功对话调用开始累计。常用系列和模型靠前，同一模型下会优先显示常用分组或来源。同分时保留目录顺序。旧记录的权重会逐渐降低，菜单打开期间排序保持不变。
+- 打开菜单、切换模型、失败或中断的请求、生成标题和预测输入都不增加权重。排序不会切换模型或计费分组。
+- 统计保存在本机 DSH 配置目录的 `guga-model-usage-*.json` 中，仅包含来源标识、模型标识（含分组）和权重。官方与自定义 API 按当前配置统计。咕嘎 API 还区分站点和账号，旧授权没有账号标识时按授权区分。统计不保存消息正文，也不上传。
+
+### 其他功能
 
 **0.3.17** 在「设置 → 咕嘎 API」增加了「AI 预测输入」，默认关闭。开启后，当前会话完成一轮回答且输入框为空时，插件会使用当前对话模型预测一句追问，最多额外调用一次，费用按该模型和分组计算。按 Tab 或点击灰色建议填入草稿，按 Esc 忽略。采用建议后仍可编辑，需要自己发送。
 
@@ -61,22 +71,22 @@
 
 ## 安装与连接
 
-适用于 DSH Desktop Beta 和 DSH Web。桌面版以内置 DSH 核心版本为准。已用本地模拟账号在 DSH Web 核心 `0.2.0-rc.2`、`0.2.1-rc.5`、`0.2.2-rc.5`、`0.3.0-rc.2` 和 `0.3.0-rc.5` 上验证安装、授权、目录刷新与分组选模。运行 Web 版时，请使用符合该 DSH 版本要求的 Node.js，插件自身最低要求为 24.9。
+适用于 DSH Desktop Beta 和 DSH Web。桌面版以内置 DSH 核心版本为准。已用本地模拟服务在 DSH Web 核心 `0.2.0-rc.2`、`0.2.1-rc.5`、`0.2.2-rc.5`、`0.3.0-rc.2`、`0.3.0-rc.5`、`0.4.0-rc.1`、`0.4.0-rc.2` 和 `0.4.1-alpha.1` 上验证安装、授权、目录刷新、分组选模和对话排序。运行 Web 版时，请使用符合该 DSH 版本要求的 Node.js，插件自身最低要求为 24.9。
 
 1. 在 DSH Desktop 的插件管理器打开安装插件，将下面的发布包地址粘贴到安装输入框。
 2. 安装完成后重启 DSH。在「设置 → 咕嘎 API」点连接，登录咕嘎网页，核对验证码后授权。
-3. 点「刷新模型目录」，再在模型选择器中选「咕嘎 API → 系列 → 模型 → 分组」。断开连接时，插件会请求咕嘎撤销该授权令牌。
+3. 点「刷新模型目录」，再打开模型选择器，选择「咕嘎 API」，点击目标模型下的分组。断开连接时，插件会请求咕嘎撤销该授权令牌。
 
 发布包地址
 
 ```text
-https://github.com/arflerfoxmoon-png/dsh-guga-plugin/releases/download/v0.3.17/dsh-guga-plugin-0.3.17.tgz
+https://github.com/arflerfoxmoon-png/dsh-guga-plugin/releases/download/v0.3.18/dsh-guga-plugin-0.3.18.tgz
 ```
 
 DSH Web 用户可以在终端安装同一发布包。
 
 ```powershell
-dsh plugin --profile web add https://github.com/arflerfoxmoon-png/dsh-guga-plugin/releases/download/v0.3.17/dsh-guga-plugin-0.3.17.tgz
+dsh plugin --profile web add https://github.com/arflerfoxmoon-png/dsh-guga-plugin/releases/download/v0.3.18/dsh-guga-plugin-0.3.18.tgz
 dsh web
 ```
 
@@ -87,7 +97,7 @@ dsh web
 pnpm install --frozen-lockfile
 pnpm run build
 npm pack
-dsh plugin --profile web add (Resolve-Path ./dsh-guga-plugin-0.3.17.tgz).Path
+dsh plugin --profile web add (Resolve-Path ./dsh-guga-plugin-0.3.18.tgz).Path
 dsh web
 ```
 
@@ -101,4 +111,4 @@ dsh web
     baseURL: http://127.0.0.1:18761
 ```
 
-`pnpm run typecheck` 和 `pnpm run test` 可检查插件类型、设备轮询和分组流式调用。
+`pnpm run typecheck` 和 `pnpm run test` 可检查类型、授权、分组流式调用及常用排序。安装 Playwright 的 Chromium 后，运行 `pnpm run preview` 可检查两种主题和多种窗口尺寸，也可以用 `GUGA_PREVIEW_CHROMIUM` 指定本机 Chromium 或 Chrome 的可执行文件路径。

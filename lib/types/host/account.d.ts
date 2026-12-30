@@ -6,7 +6,7 @@ interface AccountOptions {
     baseURL: string;
     fetcher: Fetch;
     readKey(): Promise<string | undefined>;
-    saveKey(key: string): Promise<void>;
+    saveKey(key: string, userId?: number): Promise<void>;
     deleteKey(): Promise<void>;
     onChange(connected: boolean): void;
     open(url: string): Promise<void>;

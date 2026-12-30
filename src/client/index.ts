@@ -1,5 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { ISessions } from '@deepseek-ai/dsh-api-session-controller/client'
+import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-model-selection/client'
@@ -27,7 +28,8 @@ export function apply(ctx: Context): void {
 
   // Cordis 4.0 resolves directoryFor() in the caller's scope. The legacy
   // directory reads remote.session there even before the first selection.
-  ctx.inject(['slots', 'modelDirectories', 'sessions', 'remote', 'remote.session'], scope => {
+  // Cordis 4.3 normalizes the dotted name to remote:session.
+  ctx.inject(['slots', 'modelDirectories', 'sessions', 'remote', 'remote.session', 'locale'], scope => {
     const slots = scope.get('slots') as SlotCore & {
       inject(slot: 'conversation.input.model' | 'conversation.input.overlay', mount: () => () => void): void
     }
@@ -45,12 +47,20 @@ export function apply(ctx: Context): void {
       inject(sessionId) {
         // The session slot carries the same id as the resolver, typed generically by SlotCore.
         const id = sessionId as Parameters<typeof scope.modelDirectories.directoryFor>[0]
-        const available = sessions.subagentAddress(id) === undefined
+        const address = sessions.subagentAddress(id)
+        const available = address === undefined || (address.mode === 'continuable'
+          && typeof scope.get('remote.subagents')?.selectModelByUser === 'function')
         const directory = scope.modelDirectories.directoryFor(id)
         return {
           available,
           directory: directory.store,
-          load: () => { if (available) void directory.load().catch(() => {}) },
+          resolveText: text => scope.locale.resolveText?.(text) ?? '',
+          async load(refreshNative) {
+            if (!available) return
+            if (refreshNative && typeof scope.modelDirectories.refreshCatalog === 'function') {
+              await scope.modelDirectories.refreshCatalog()
+            } else await directory.load()
+          },
           select: (selection: Parameters<typeof directory.select>[0]) =>
             available ? directory.select(selection) : Promise.resolve(undefined),
         }

@@ -3,6 +3,7 @@ import { mkdtemp, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Predictions, lastExchange, suggestion, type Agent } from '../src/host/predictions.ts'
+import { submissionsSettled } from '../src/client/prediction.tsx'
 import type { GenerateOptions } from '@deepseek-ai/dsh-llm'
 
 const selected = { provider: 'mock', model: 'current/chat' }
@@ -41,6 +42,14 @@ const input = { ...selected, sessionId: 'example' }
 const signal = new AbortController().signal
 
 describe('AI follow-ups', () => {
+  it('waits for the legacy submission list or the 0.4.1 inbox to settle, including during an upgrade', () => {
+    expect(submissionsSettled({ pendingSubmissions: [] })).toBe(true)
+    expect(submissionsSettled({ pendingSubmissions: [{}] })).toBe(false)
+    expect(submissionsSettled({ inbox: { hasUnsettled: false } })).toBe(true)
+    expect(submissionsSettled({ inbox: { hasUnsettled: true }, pendingSubmissions: [] })).toBe(false)
+    expect(submissionsSettled({})).toBe(false)
+  })
+
   it('stays off by default, stores only the switch and makes one model request per turn across tabs', async () => {
     const { dir, service, make, stream, prepareCall } = await fixture()
     expect(await service.predict(input, signal)).toBe('')

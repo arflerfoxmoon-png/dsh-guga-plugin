@@ -57,6 +57,15 @@ async function host(connection: object, modern = false, installBundle?: () => Pr
 const owner = { principal: { kind: 'owner' } }
 const guest = { principal: { kind: 'guest' } }
 
+it('only serves protected owner GETs for local model usage, independently of the wallet', async () => {
+  const { request, readRecord } = await host({}, true)
+  expect((await request('modelUsage', guest, '1', 'GET')).status).toBe(403)
+  expect((await request('modelUsage', owner, '', 'GET')).status).toBe(403)
+  expect((await request('modelUsage', owner, '1', 'POST')).status).toBe(405)
+  expect(await request('modelUsage', owner, '1', 'GET')).toEqual({ status: 200, body: { usage: [] } })
+  expect(readRecord).not.toHaveBeenCalled()
+})
+
 it('checks updates independently of wallet availability while keeping the current account on screen', async () => {
   const fetcher = vi.fn<typeof fetch>(async url => {
     if (String(url).endsWith('/latest')) return Response.json({ tag_name: 'v0.0.1' })

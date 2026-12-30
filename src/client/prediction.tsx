@@ -48,14 +48,25 @@ function subscribe(update: () => void) {
 }
 
 export function emptyRevision(s: InputState) {
-  return !s.draft && !s.claim && s.phase === 'plain' && !s.attachmentIds.length &&
-    !s.occurrences.length && !s.queue.length ? s.draftRev : -1
+  return !s.draft && !s.claim && s.phase === 'plain' && s.attachmentIds?.length === 0 &&
+    s.occurrences?.length === 0 && s.queue?.length === 0 ? s.draftRev : -1
+}
+
+// 0.4.1 reconciles queued, admitting and steering inputs into one inbox.
+// Unknown snapshots must not start an extra, potentially billable request.
+export function submissionsSettled(s: {
+  inbox?: { hasUnsettled: boolean }
+  pendingSubmissions?: readonly unknown[]
+}) {
+  return s.inbox ? s.inbox.hasUnsettled === false : s.pendingSubmissions?.length === 0
 }
 
 type Ghost = { host: HTMLElement; editor: HTMLElement; text: string; draftRev: number }
 
 export function PredictionOverlay(props: Props) {
-  return props.useSession ? <ActiveOverlay {...props} useSession={props.useSession} /> : null
+  return props.useSession && typeof props.useInput === 'function' && typeof props.inputActions?.captureInsertion === 'function'
+    && typeof props.inputActions?.insertText === 'function'
+    ? <ActiveOverlay {...props} useSession={props.useSession} /> : null
 }
 
 function ActiveOverlay({ useSession, useInput, inputActions, directory }: Required<Pick<Props, 'useSession' | 'useInput' | 'inputActions' | 'directory'>>) {
@@ -64,7 +75,7 @@ function ActiveOverlay({ useSession, useInput, inputActions, directory }: Requir
   const sessionId = useSession(s => s.sessionId)
   const running = useSession(s => s.running)
   const available = useSession(s => !s.subagent && !s.removed && s.openState === 'open' &&
-    !s.promptError && !s.lastAgentError && !s.pendingSubmissions.length)
+    !s.promptError && !s.lastAgentError && submissionsSettled(s))
   const draftRev = useInput(emptyRevision)
   const selection = useSyncExternalStore(fn => directory.subscribe(fn), () => directory.getSnapshot().current)
   const provider = selection?.provider

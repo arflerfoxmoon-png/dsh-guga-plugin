@@ -9,5 +9,11 @@ type Props = PropsRuntime<'conversation.input.overlay'> & {
 };
 export declare function publishPrediction(value: boolean): void;
 export declare function emptyRevision(s: InputState): number;
+export declare function submissionsSettled(s: {
+    inbox?: {
+        hasUnsettled: boolean;
+    };
+    pendingSubmissions?: readonly unknown[];
+}): boolean;
 export declare function PredictionOverlay(props: Props): import("react").JSX.Element | null;
 export {};

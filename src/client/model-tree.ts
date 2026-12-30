@@ -1,10 +1,7 @@
 import type { ModelSelectInjected } from '@deepseek-ai/dsh-client-ui-model-selection/client'
+import { DISPLAY_NAME, modelFamily, PROVIDER, splitRoute, type ModelUsage } from '../protocol.ts'
 
 type ModelProviderGroup = ReturnType<ModelSelectInjected['directory']['getSnapshot']>['groups'][number]
-type ModelCatalogModel = ModelProviderGroup['models'][number]
-import { modelFamily, splitRoute } from '../protocol.ts'
-
-export type Route = { provider: ModelProviderGroup; model: ModelCatalogModel }
 
 const families: [RegExp, string][] = [
   [/^(?:gpt|chatgpt|codex|o[134])/, 'GPT'],
@@ -25,19 +22,100 @@ export function seriesFor(name: string) {
   return families.find(([pattern]) => pattern.test(family))?.[1] ?? '其他'
 }
 
-export function modelTree(routes: Route[]) {
-  const tree = new Map<string, Map<string, Route[]>>()
-  const ids = new Set<string>()
-  for (const route of routes) {
-    if (ids.has(route.model.id)) continue
-    ids.add(route.model.id)
-    const { model } = splitRoute(route.model.id)
-    const name = seriesFor(model)
-    let series = tree.get(name)
-    if (!series) tree.set(name, series = new Map())
-    const leaves = series.get(model)
-    if (leaves) leaves.push(route)
-    else series.set(model, [route])
+export type Source = 'guga' | 'official' | 'custom'
+export const sources: Record<Source, string> = { guga: DISPLAY_NAME, official: '官方 API', custom: '自定义 API' }
+
+export function sourceOf(id: string): Source {
+  if (id === PROVIDER) return 'guga'
+  return ['deepseek', 'deepseek-account', 'deepseek-official', 'deepseek-api-key', 'deepseek-api'].includes(id)
+    ? 'official' : 'custom'
+}
+
+function normalize(value: string) {
+  return value.normalize('NFKC').toLowerCase().replaceAll('×', 'x')
+}
+
+function groupKey(provider: string, model: string) {
+  return provider === PROVIDER ? 'guga:' + splitRoute(model).group : 'provider:' + provider
+}
+
+export function indexRoutes(groups: readonly ModelProviderGroup[], resolveText?: ModelSelectInjected['resolveText']) {
+  return groups.flatMap(provider => {
+    const source = sourceOf(provider.id)
+    return provider.models.map(model => {
+      const text = model.badge?.text
+      const badge = typeof text === 'string' ? text : text && resolveText ? resolveText(text) : ''
+      const parts = source === 'guga' ? splitRoute(model.id) : undefined
+      const name = parts?.model ?? (model.name || model.id)
+      const group = parts?.group ?? provider.name
+      const series = seriesFor(parts?.model ?? model.id)
+      const label = group || '默认分组'
+      const title = name + ' · ' + label
+      const search = normalize([sources[source], provider.name, model.id, title, series, badge].join(' '))
+      const id = JSON.stringify([provider.id, model.id])
+      const section = JSON.stringify([source, parts?.model ?? model.id])
+      return { id, section, group: groupKey(provider.id, model.id), provider, model, badge, name, label, series, source, search, title }
+    })
+  })
+}
+
+export type Choice = ReturnType<typeof indexRoutes>[number]
+
+export function routeTitle(row: Choice) {
+  return row.source === 'guga' ? row.title : row.name
+}
+
+type Section = {
+  key: string; name: string; source: Source; series: string; rows: Choice[]; uses: number
+}
+
+function add(map: Map<string, number>, id: string, count: number) {
+  map.set(id, (map.get(id) ?? 0) + count)
+}
+
+// Never compare display labels for identity. Provider-local IDs and group-qualified
+// model IDs stay intact even when two providers use the same name.
+export function matchingModels(routes: Choice[], query: string, usage: ModelUsage = []) {
+  const words = normalize(query).split(/\s+/).filter(Boolean)
+  const byRoute = new Map<string, number>()
+  const byGroup = new Map<string, number>()
+  for (const [provider, model, count] of usage) {
+    byRoute.set(JSON.stringify([provider, model]), count)
+    add(byGroup, groupKey(provider, model), count)
   }
-  return tree
+  const sections = new Map<string, Section>()
+  const seen = new Set<string>()
+  const counts = { guga: 0, official: 0, custom: 0 }
+  const routeUses = (row: Choice) => byRoute.get(row.id) ?? 0
+  const groupUses = (row: Choice) => byGroup.get(row.group) ?? 0
+  for (const row of routes) {
+    const { id, section: key, name, series, source } = row
+    if (seen.has(id)) continue
+    seen.add(id)
+    let section = sections.get(key)
+    if (!section) {
+      section = { key, source, series, name, rows: [], uses: 0 }
+      sections.set(key, section)
+    }
+    section.uses += routeUses(row)
+    if (words.every(word => row.search.includes(word))) section.rows.push(row)
+  }
+  const matches = [...sections.values()].filter(section => section.rows.length)
+  for (const section of matches) {
+    counts[section.source]++
+    section.rows.sort((a, b) => routeUses(b) - routeUses(a) || groupUses(b) - groupUses(a))
+  }
+  // Stable sorting preserves the catalog order for new users and equal scores.
+  return { sections: matches.sort((a, b) => b.uses - a.uses), counts }
+}
+
+export function categoriesFor(sections: Section[]) {
+  const categories = new Map<string, { count: number; uses: number }>()
+  for (const { series, uses } of sections) {
+    const entry = categories.get(series) ?? { count: 0, uses: 0 }
+    entry.count++
+    entry.uses += uses
+    categories.set(series, entry)
+  }
+  return [...categories].sort(([, a], [, b]) => b.uses - a.uses)
 }

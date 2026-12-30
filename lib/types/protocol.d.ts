@@ -4,6 +4,8 @@ export declare const PATCH_ID = "ui-guga-provider";
 export declare const BASE_URL = "https://api.gugugagaapi.xyz";
 export declare const DIRECT_ENDPOINT = "https://HighSpeed.gugugagaapi.xyz";
 export declare const AUTO_GROUP = "Auto \u667A\u80FD\u8DEF\u7531";
+/** Counts only. The host never sends session IDs, prompts, timestamps or credentials. */
+export type ModelUsage = [provider: string, model: string, count: number][];
 export type Range = 'day' | 'week' | 'month';
 export type Line = 'cloudflare' | 'direct' | 'custom';
 export type Wire = 'chat' | 'responses' | 'anthropic' | 'gemini';

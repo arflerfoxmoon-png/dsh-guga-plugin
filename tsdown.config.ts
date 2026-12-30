@@ -9,7 +9,7 @@ export default defineConfig([
   {
     entry: { client: 'src/client/index.ts' }, outDir: 'lib', platform: 'browser',
     format: 'cjs', dts: false, clean: false,
-    external: ['react', 'react/jsx-runtime', 'react-dom'],
+    deps: { neverBundle: ['react', 'react/jsx-runtime', 'react-dom'] },
     plugins: [{
       name: 'guga-assets',
       resolveId(source) { if (source === './guga.css') return '\0guga-style' },
@@ -20,8 +20,9 @@ export default defineConfig([
         }
         if (id === '\0guga-style') {
           const css = await readFile(new URL('./src/client/guga.css', import.meta.url), 'utf8')
-          return 'const node = document.createElement("style"); node.textContent = ' + JSON.stringify(css)
-            + '; document.head.appendChild(node);'
+          return 'const node = document.querySelector("style[data-dsh-guga]") ?? document.createElement("style"); '
+            + 'node.dataset.dshGuga = ""; node.textContent = ' + JSON.stringify(css)
+            + '; if (!node.isConnected) document.head.appendChild(node);'
         }
       },
     }],

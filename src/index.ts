@@ -14,6 +14,7 @@ import { GugaAdapter } from './host/adapter.ts'
 import { registerCatalogTool } from './host/catalog-tool.ts'
 import { endpoint, GatewayError, object, str } from './host/gateway.ts'
 import { registerImageTool } from './host/image-tool.ts'
+import { accountPartition, ModelHistory } from './host/model-usage.ts'
 import { Catalog } from './host/pricing.ts'
 import { Predictions, type Agent } from './host/predictions.ts'
 import { registerRoutes } from './host/routes.ts'
@@ -60,14 +61,31 @@ export function apply(ctx: Context, config: Options): void {
     scope.effect(() => () => { stop(); if (updates === service) updates = undefined })
   })
 
+  let history: ModelHistory | undefined
+  let partition: string | undefined
+  ctx.inject(['profileContext'], scope => {
+    const profile = scope.get('profileContext') as { dir?: string }
+    if (!profile?.dir) return
+    const service = new ModelHistory(profile.dir)
+    history = service
+    scope.on('session/event', (session, event) => service.observe(session, event, registration ? partition : undefined))
+    scope.effect(() => () => { if (history === service) history = undefined })
+  })
+
   const account = new Account({
     baseURL, fetcher: fetch,
     async readKey() {
       const current = await ctx.credentials.readRecord(credential)
-      return current?.kind === 'grant' ? str(object(current.payload).token) || undefined : undefined
+      if (current?.kind !== 'grant') return
+      const payload = object(current.payload)
+      const token = str(payload.token)
+      if (!token) return
+      partition ??= accountPartition(siteId, token, payload.userId)
+      return token
     },
-    async saveKey(token) {
-      await ctx.credentials.modifyRecord(credential, async () => ({ kind: 'grant', payload: { token } }))
+    async saveKey(token, userId) {
+      await ctx.credentials.modifyRecord(credential, async () => ({ kind: 'grant', payload: { token, ...(userId && { userId }) } }))
+      partition = accountPartition(siteId, token, userId)
     },
     deleteKey: () => ctx.credentials.deleteRecord(credential),
     onChange: sync,
@@ -106,6 +124,7 @@ export function apply(ctx: Context, config: Options): void {
       if (registration) registration.replace([PROVIDER])
       else registration = ctx.llm.registerAdapter([PROVIDER], adapter)
     } else {
+      partition = undefined
       catalog.clear()
       registration?.()
       registration = undefined
@@ -140,7 +159,7 @@ export function apply(ctx: Context, config: Options): void {
     const key = await account.key()
     if (!key || !registration) throw new GatewayError(401, '请先连接咕嘎账户。')
     await catalog.refresh(key)
-  }, () => predictions))
+  }, () => predictions, async () => await history?.snapshot(registration ? partition : undefined) ?? []))
   ctx.inject(['tools'], scope => bindTools(scope, track =>
     registerCatalogTool(scope, async () => catalog.routes(await account.key()), track)))
   ctx.inject(['tools', 'attachments'], scope => bindTools(scope, track =>

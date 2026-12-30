@@ -5,6 +5,9 @@ export const BASE_URL = 'https://api.gugugagaapi.xyz'
 export const DIRECT_ENDPOINT = 'https://HighSpeed.gugugagaapi.xyz'
 export const AUTO_GROUP = 'Auto 智能路由'
 
+/** Counts only. The host never sends session IDs, prompts, timestamps or credentials. */
+export type ModelUsage = [provider: string, model: string, count: number][]
+
 export type Range = 'day' | 'week' | 'month'
 export type Line = 'cloudflare' | 'direct' | 'custom'
 export type Wire = 'chat' | 'responses' | 'anthropic' | 'gemini'

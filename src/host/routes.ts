@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-host-webserver'
-import type { Status } from '../protocol.ts'
+import type { ModelUsage, Status } from '../protocol.ts'
 import type { Account } from './account.ts'
 import type { Predictions } from './predictions.ts'
 import type { Updates } from './updates.ts'
@@ -40,7 +40,9 @@ function respond(res: ServerResponse, status: number, body: object) {
   res.end(JSON.stringify(body))
 }
 
-export function registerRoutes(ctx: Context, account: Account, status: (refreshWallet?: boolean) => Promise<Status>, getUpdates: () => Updates | undefined, refreshModels: () => Promise<void>, getPredictions: () => Predictions | undefined = () => undefined): void {
+export function registerRoutes(ctx: Context, account: Account, status: (refreshWallet?: boolean) => Promise<Status>,
+  getUpdates: () => Updates | undefined, refreshModels: () => Promise<void>,
+  getPredictions: () => Predictions | undefined = () => undefined, getUsage: () => Promise<ModelUsage> = async () => []): void {
   async function update(run: (service: Updates) => Promise<void>): Promise<Status> {
     const service = getUpdates()
     if (!service) throw new GatewayError(503, '当前 DSH 未提供插件管理服务。')
@@ -58,6 +60,7 @@ export function registerRoutes(ctx: Context, account: Account, status: (refreshW
     return status(false)
   }
   const routes = {
+    modelUsage: undefined,
     prediction: undefined,
     predict: undefined,
     enablePrediction: () => prediction(true),
@@ -87,6 +90,7 @@ export function registerRoutes(ctx: Context, account: Account, status: (refreshW
         if (req.method !== method) return respond(res, 405, { message: '请求方法不受支持。' })
         if (req.headers['x-dsh-guga'] !== '1') return respond(res, 403, { message: '请从 DSH 设置页操作。' })
         try {
+          if (action === 'modelUsage') return respond(res, 200, { usage: await getUsage() })
           if (action === 'prediction') return respond(res, 200, { enabled: await getPredictions()?.isEnabled() === true })
           if (action === 'predict') {
             const service = getPredictions()

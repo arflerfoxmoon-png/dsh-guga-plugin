@@ -1,48 +1,65 @@
-import { useEffect, useId, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
+  type ComponentType, type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import type { ModelSelection } from '@deepseek-ai/dsh-api-session-controller/types'
+import type { SessionSnapshot } from '@deepseek-ai/dsh-api-session-controller/client'
+import type { SnapshotSelectorHook } from '@deepseek-ai/dsh-client-store'
 import type { ModelSelectInjected } from '@deepseek-ai/dsh-client-ui-model-selection/client'
-import { DISPLAY_NAME, PROVIDER, splitRoute } from '../protocol.ts'
-import { modelTree, seriesFor, type Route } from './model-tree.ts'
+import { PROVIDER, splitRoute, type ModelUsage } from '../protocol.ts'
+import { categoriesFor, indexRoutes, matchingModels, routeTitle, sourceOf, sources, type Choice, type Source } from './model-tree.ts'
 import { refreshModels } from './refresh-models.ts'
+import { useTheme } from './theme.ts'
+import lightLogo from './assets/guga-logo-h-green.svg'
+import darkLogo from './assets/guga-logo-h-green-dark.svg'
+import terrain from './assets/terrain-full.svg'
 import './guga.css'
 
-type Source = 'official' | 'guga' | 'custom'
-type Path = { source: Source; group?: string }
-type PickerProps = Pick<ModelSelectInjected, 'load' | 'select'> & {
+type PickerProps = Pick<ModelSelectInjected, 'select'> & {
   locked: boolean
   available: boolean
   directory: Pick<ModelSelectInjected['directory'], 'getSnapshot' | 'subscribe'>
+  load: (refreshNative: boolean) => void | Promise<void>
+  resolveText?: ModelSelectInjected['resolveText']
+  useSession?: SnapshotSelectorHook<SessionSnapshot>
+  useDocumentPortal?: () => ComponentType<{ children?: ReactNode }>
 }
 
-const sources: { id: Source; name: string }[] = [
-  { id: 'official', name: '官方 API' }, { id: 'guga', name: DISPLAY_NAME }, { id: 'custom', name: '自定义 API' },
-]
-
-function sourceOf(id: string): Source {
-  if (id === PROVIDER) return 'guga'
-  return ['deepseek', 'deepseek-account', 'deepseek-official', 'deepseek-api-key', 'deepseek-api'].includes(id) ? 'official' : 'custom'
+function LegacyPortal({ children }: { children?: ReactNode }) {
+  return createPortal(children, document.body)
 }
 
-const groupOf = (route: Route) => route.provider.id === PROVIDER
-  ? splitRoute(route.model.id).group : route.provider.id
-const modelName = (route: Route) => route.provider.id === PROVIDER ? splitRoute(route.model.id).model : route.model.name
-const showBadge = (model: Route['model']) => typeof model.badge?.text === 'string' ? model.badge.text : ''
-
-function routeTitle(route: Route) {
-  return route.provider.id === PROVIDER ? modelName(route) + ' · ' + groupOf(route) : route.model.name
+const paths = {
+  search: 'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0Zm-2 5 6 6',
+  refresh: 'M20 11a8 8 0 0 0-14-4L4 10m0-6v6h6m-6 3a8 8 0 0 0 14 4l2-3m0 6v-6h-6',
+  check: 'm5 12 4 4L19 6',
+  close: 'm6 6 12 12M18 6 6 18',
+  down: 'm6 9 6 6 6-6',
 }
 
-export function ModelMenu({ locked, available, directory, load, select }: PickerProps) {
+function Icon({ name }: { name: keyof typeof paths }) {
+  return <svg width="16" height="16" aria-hidden="true" viewBox="0 0 24 24" fill="none"
+    stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d={paths[name]}/></svg>
+}
+
+function selected(row: Choice, selection?: ModelSelection | null) {
+  return row.provider.id === selection?.provider && row.model.id === selection.model
+}
+
+export function ModelMenu(props: PickerProps) {
+  return props.useSession ? <SessionMenu {...props} useSession={props.useSession}/> : <Menu {...props}/>
+}
+
+function SessionMenu({ useSession, ...props }: PickerProps & Required<Pick<PickerProps, 'useSession'>>) {
+  const running = useSession(s => s.running)
+  return <Menu {...props} running={running}/>
+}
+
+function Menu({ locked, available, directory, load, select, resolveText, useDocumentPortal = () => LegacyPortal,
+  running = false }: PickerProps & { running?: boolean }) {
   const state = useSyncExternalStore(fn => directory.subscribe(fn), () => directory.getSnapshot())
   const [open, setOpen] = useState(false)
-  const [path, setPath] = useState<Path>()
-  const [query, setQuery] = useState('')
-  const [effort, setEffort] = useState(false)
-  const [error, setError] = useState('')
-  const [position, setPosition] = useState({ left: 0, top: 0, height: 350, above: true })
   const trigger = useRef<HTMLButtonElement>(null)
-  const menu = useRef<HTMLDivElement>(null)
+  const Portal = useDocumentPortal()
   const id = useId()
   // Blank sessions can acknowledge selectModel before the first projection arrives.
   const [confirmed, setConfirmed] = useState<{ directory: PickerProps['directory']; selection: ModelSelection }>()
@@ -50,209 +67,316 @@ export function ModelMenu({ locked, available, directory, load, select }: Picker
   useEffect(() => {
     if (state.current || confirmed?.directory !== directory) setConfirmed(undefined)
   }, [directory, state.current, confirmed])
-  const [expanded, setExpanded] = useState(new Set<string>())
-  const [refreshing, setRefreshing] = useState(false)
-  const [notice, setNotice] = useState('')
-  function toggle(key: string) {
-    setExpanded(previous => {
-      const next = new Set(previous)
-      if (next.has(key)) next.delete(key)
-      else next.add(key)
-      return next
-    })
-  }
+  useEffect(() => { setOpen(false) }, [directory, locked, available])
 
-  // Snapshot subscription above is passive. Only this button initiates I/O.
-  async function refresh() {
-    if (refreshing) return
-    setRefreshing(true)
-    setNotice('')
-    setError('')
-    try {
-      if (!path || path.source === 'guga') await refreshModels()
-      setNotice('目录已刷新')
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : '刷新失败，请稍后重试。')
-    } finally {
-      load()
-      setRefreshing(false)
-    }
-  }
-  const busy = state.pending != null
-  const routes = state.groups.flatMap(provider => provider.models.map(model => ({ provider, model })))
-  const current = routes.find(({ provider, model }) => provider.id === selection?.provider && model.id === selection.model)
-  const name = current ? routeTitle(current) : selection?.model ?? '选择模型'
-  const currentEffort = selection?.reasoningEffort ?? current?.model.reasoning?.defaultEffort ?? state.retainedEffort
-  const sourceRoutes = routes.filter(route => sourceOf(route.provider.id) === path?.source)
-  const groups = new Map<string, { label: string; count: number }>()
-  for (const route of sourceRoutes) {
-    const key = groupOf(route)
-    const label = path?.source === 'guga' ? key : route.provider.name
-    groups.set(key, { label, count: (groups.get(key)?.count ?? 0) + 1 })
-  }
-  const words = query.toLowerCase().trim().split(/\s+/).filter(Boolean)
-  const visible = (words.length && !path ? routes : sourceRoutes)
-    .filter(route => path?.group === undefined || groupOf(route) === path.group)
-    .filter(route => {
-      const haystack = [modelName(route), groupOf(route), route.provider.name, showBadge(route.model),
-        route.provider.id === PROVIDER ? seriesFor(modelName(route)) : ''].join(' ').toLowerCase()
-      return words.every(word => haystack.includes(word))
-    })
-  const showingModels = path?.group !== undefined || words.length > 0
-  const tree = path?.source === 'guga' && !showingModels ? modelTree(sourceRoutes) : undefined
-
-  function leaf(route: Route, nested = false) {
-    const { provider, model } = route
-    const selected = selection?.provider === provider.id && selection.model === model.id
-    return <button type="button" className={'guga-model-row' + (nested ? ' guga-model-leaf' : '')}
-      key={JSON.stringify([provider.id, model.id])}
-      disabled={busy || locked} aria-pressed={selected} title={routeTitle(route)}
-      onClick={() => selected ? close(true) : void submit({ provider: provider.id, model: model.id })}>
-      <span>{nested ? groupOf(route) || '默认分组' : modelName(route)}
-        {!nested && words.length > 0 && path?.group === undefined &&
-          <small className="guga-model-context">{provider.id === PROVIDER ? DISPLAY_NAME + ' / ' + groupOf(route) : provider.name}</small>}
-      </span>
-      <small>{showBadge(model)}{selected ? ' ✓' : ''}</small>
-    </button>
-  }
-
-  function branch(key: string, name: string, count: number, children: () => React.ReactNode) {
-    const active = expanded.has(key)
-    return <div className="guga-model-branch" key={key}>
-      <button type="button" className="guga-model-row" aria-expanded={active} onClick={() => toggle(key)}>
-        <span><span aria-hidden="true">{active ? '▾ ' : '▸ '}</span>{name}</span>
-        <small>{count}</small>
-      </button>
-      {active && <div className="guga-model-children">{children()}</div>}
-    </div>
-  }
+  const routes = useMemo(() => indexRoutes(state.groups, resolveText), [state.groups, resolveText])
+  const hasGuga = state.groups.some(group => group.id === PROVIDER)
+  const [usage, setUsage] = useState<ModelUsage>([])
+  // Refresh from the local host when a turn ends. Opening, searching, and
+  // selecting never generate a billable request or increment any counters.
+  useEffect(() => {
+    if (!available || running) return
+    const controller = new AbortController()
+    const { signal } = controller
+    void fetch('/guga/modelUsage', {
+      headers: { 'x-dsh-guga': '1', accept: 'application/json' },
+      credentials: 'same-origin', redirect: 'error', cache: 'no-store', signal,
+    }).then(async response => {
+      const body = response.ok ? await response.json() : null
+      if (!signal.aborted) setUsage(Array.isArray(body?.usage) ? body.usage : [])
+    }).catch(() => { if (!signal.aborted) setUsage([]) })
+    return () => controller.abort()
+  }, [directory, available, running, hasGuga])
+  const current = routes.find(row => selected(row, selection))
+  const name = current ? routeTitle(current) : selection?.provider === PROVIDER
+    ? splitRoute(selection.model).model : selection?.model ?? '选择模型'
+  const effort = selection?.reasoningEffort ?? current?.model.reasoning?.defaultEffort
+  const caption = current?.model.reasoning
+    ? current.model.reasoning.efforts.find(item => item.id === effort)?.name ?? effort ?? '默认'
+    : current && state.retainedEffort
 
   function close(restoreFocus = false) {
     setOpen(false)
-    if (restoreFocus) trigger.current?.focus()
-  }
-
-  function back() {
-    setQuery('')
-    if (effort) setEffort(false)
-    else if (path?.group !== undefined) setPath({ source: path.source })
-    else if (path) setPath(undefined)
-    else close(true)
-  }
-
-  useEffect(() => {
-    if (!open) return
-    const reposition = () => {
-      const anchor = trigger.current?.getBoundingClientRect()
-      if (!anchor) return
-      const width = Math.min(360, window.innerWidth - 24)
-      const above = anchor.top >= window.innerHeight - anchor.bottom
-      const height = Math.min(400, Math.max(0, (above ? anchor.top : window.innerHeight - anchor.bottom) - 18))
-      const start = anchor.left > window.innerWidth / 2 ? anchor.right - width : anchor.left
-      setPosition({
-        left: Math.max(12, Math.min(start, window.innerWidth - width - 12)),
-        top: above ? anchor.top - 6 : anchor.bottom + 6, height, above,
-      })
-    }
-    const outside = (event: PointerEvent) => {
-      if (event.target instanceof Node && !menu.current?.contains(event.target) && !trigger.current?.contains(event.target)) close()
-    }
-    reposition()
-    document.addEventListener('pointerdown', outside)
-    window.addEventListener('resize', reposition)
-    window.addEventListener('scroll', reposition, { capture: true, passive: true })
-    return () => {
-      document.removeEventListener('pointerdown', outside)
-      window.removeEventListener('resize', reposition)
-      window.removeEventListener('scroll', reposition, true)
-    }
-  }, [open])
-
-  useEffect(() => {
-    if (open) menu.current?.focus()
-  }, [open, path, effort])
-
-  async function submit(selection: ModelSelection) {
-    if (locked || busy) return
-    setError('')
-    try {
-      const result = await select(selection)
-      if (result?.ok) {
-        if (!directory.getSnapshot().current) setConfirmed({ directory, selection })
-        close(true)
-      }
-      else setError(result?.error.message ?? '当前会话无法切换模型')
-    } catch {
-      setError('模型切换失败，请重试')
-    }
-  }
-
-  function keyboard(event: KeyboardEvent) {
-    if (event.nativeEvent.isComposing) return
-    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); back(); return }
-    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
-    const rows = [...(menu.current?.querySelectorAll<HTMLButtonElement>('.guga-model-row:not(:disabled)') ?? [])]
-    if (!rows.length) return
-    event.preventDefault()
-    const step = event.key === 'ArrowDown' ? 1 : -1
-    const index = rows.findIndex(row => row === document.activeElement)
-    rows[index < 0 ? (step > 0 ? 0 : rows.length - 1) : (index + step + rows.length) % rows.length]?.focus()
+    if (restoreFocus) trigger.current?.focus({ preventScroll: true })
   }
 
   if (!available) return null
   return <>
-    <button type="button" className="guga-model-trigger" ref={trigger} disabled={locked} title={name}
-      aria-haspopup="dialog" aria-controls={open ? id : undefined} aria-expanded={open} aria-label={'模型：' + name}
-      onClick={() => {
-        if (open) { close(); return }
-        setPath(undefined); setQuery(''); setEffort(false); setError(''); setNotice(''); setOpen(true)
-      }}>
-      <span>{name}</span>{currentEffort && <small>{currentEffort}</small>}<span aria-hidden="true">⌄</span>
+    <button type="button" className="guga-model-trigger" ref={trigger} disabled={locked}
+      aria-haspopup="dialog" aria-controls={open ? id : undefined} aria-expanded={open}
+      title={current?.title ?? name} aria-label={'模型：' + name + (caption ? ' · ' + caption : '')}
+      onClick={() => setOpen(!open)}>
+      <span>{name}</span>{caption && <small>{caption}</small>}<Icon name="down"/>
     </button>
-    {open && createPortal(
-      <div ref={menu} id={id} className="guga-model-menu" role="dialog" aria-label="选择模型" tabIndex={-1}
-        onKeyDown={keyboard} aria-busy={busy || refreshing}
-        onBlur={event => {
-          if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)
-              && event.relatedTarget !== trigger.current) close()
-        }}
-        style={{ left: position.left, top: position.top, maxHeight: position.height,
-          transform: position.above ? 'translateY(-100%)' : undefined }}>
-        <div className="guga-model-header">
-          {(path || effort) && <button type="button" aria-label="返回上一级" onClick={back}>‹</button>}
-          <strong>{effort ? '推理力度' : path?.group !== undefined ? groups.get(path.group)?.label ?? path.group
-            : sources.find(source => source.id === path?.source)?.name ?? '选择模型'}</strong>
-          {!effort && <button type="button" className="guga-model-refresh" disabled={refreshing}
-            onClick={() => void refresh()}>{refreshing ? '刷新中…' : '刷新目录'}</button>}
-          {!path && !effort && current?.model.reasoning?.efforts.length
-            ? <button type="button" className="guga-model-effort" onClick={() => setEffort(true)}>推理力度 ›</button> : null}
-        </div>
-        {!effort && <input className="guga-model-search" type="search" aria-label="搜索模型或分组"
-          value={query} onChange={event => setQuery(event.target.value)} placeholder="搜索模型或分组…" />}
-        {(error || state.error) ? <p role="alert" className="guga-model-note">{error || state.error}</p>
-          : notice && <p className="guga-model-note" role="status">{notice}</p>}
-        <div className="guga-model-list">
-          {effort ? current?.model.reasoning?.efforts.map(level =>
-            <button type="button" className="guga-model-row" key={level.id} disabled={busy}
-              aria-pressed={level.id === currentEffort} onClick={() => void submit({
-                provider: current.provider.id, model: current.model.id, reasoningEffort: level.id,
-              })}><span>{level.name}</span>{level.id === currentEffort && <small>✓</small>}</button>)
-            : showingModels ? visible.map(route => leaf(route))
-            : tree ? [...tree].map(([name, models]) => branch('series:' + name, name, models.size, () =>
-              [...models].map(([model, leaves]) => branch('model:' + model, model, leaves.length, () =>
-                leaves.map(route => leaf(route, true))))))
-            : path ? [...groups].map(([group, value]) =>
-              <button type="button" className="guga-model-row" key={group} onClick={() => setPath({ ...path, group })}>
-                <span>{value.label}</span><small>{value.count} <span aria-hidden="true">›</span></small>
-              </button>) : sources.map(source =>
-                <button type="button" className="guga-model-row" key={source.id} onClick={() => setPath({ source: source.id })}>
-                  <span>{source.name}</span><small aria-hidden="true">›</small>
-                </button>)}
-          {!effort && !refreshing && (!routes.length || (path || showingModels) && (showingModels ? !visible.length : !groups.size)) &&
-            <p className="guga-model-note" role="status">{words.length && routes.length ? '没有匹配的模型' : '暂无模型，请点「刷新目录」。'}</p>}
-          {!effort && state.failures.filter(failure => !path || sourceOf(failure.id) === path.source).map(failure =>
-            <p className="guga-model-note" key={failure.id}>{failure.name}：{failure.message}</p>)}
-        </div>
-      </div>, document.body)}
+    {open && !locked && <Portal>
+      <Picker id={id} trigger={trigger} routes={routes} usage={usage} current={current} selection={selection}
+        effort={effort} state={state} load={load} close={close}
+        submit={async next => {
+          const result = await select(next)
+          if (!result?.ok) throw new Error(result?.error.message || '当前会话无法切换模型')
+          if (!directory.getSnapshot().current) setConfirmed({ directory, selection: next })
+        }}/>
+    </Portal>}
   </>
+}
+
+type PanelProps = {
+  id: string
+  trigger: RefObject<HTMLButtonElement>
+  routes: Choice[]
+  current?: Choice
+  selection?: ModelSelection
+  effort?: string
+  state: ReturnType<PickerProps['directory']['getSnapshot']>
+  load: PickerProps['load']
+  usage: ModelUsage
+  close(restoreFocus?: boolean): void
+  submit(selection: ModelSelection): Promise<void>
+}
+
+function Picker({ id, trigger, routes, current, selection, effort, state, usage, load, close, submit }: PanelProps) {
+  const theme = useTheme()
+  const menu = useRef<HTMLDivElement>(null)
+  const list = useRef<HTMLDivElement>(null)
+  const search = useRef<HTMLInputElement>(null)
+  const [query, setQuery] = useState('')
+  const [source, setSource] = useState<Source>(() => selection ? sourceOf(selection.provider)
+    : routes.some(row => row.source === 'guga') ? 'guga' : routes[0]?.source ?? 'guga')
+  const [series, setSeries] = useState<string>()
+  const [allSources, setAllSources] = useState(false)
+  const [error, setError] = useState('')
+  const [refreshing, setRefreshing] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [notice, setNotice] = useState('')
+  const busy = saving || state.pending != null
+  const searching = !!query.trim()
+  // Do not move a billing group under the pointer while the picker is open.
+  const [weights] = useState(usage)
+  const { sections, counts } = useMemo(() => matchingModels(routes, query, weights), [routes, query, weights])
+  const scoped = sections.filter(section => section.source === source)
+  const categories = categoriesFor(scoped)
+  const family = series && categories.some(([name]) => name === series) ? series : undefined
+  const visible = allSources ? sections : family ? scoped.filter(item => item.series === family) : scoped
+  const branded = source === 'guga' && !allSources
+  const levels = current?.model.reasoning
+  const hideOff = current?.provider.id === 'deepseek-account' || current?.provider.id === 'deepseek-official'
+
+  useLayoutEffect(() => {
+    const anchor = trigger.current!
+    const panel = menu.current!
+    const doc = anchor.ownerDocument
+    const win = doc.defaultView!
+    const reposition = (event?: Event) => {
+      if (event?.target instanceof Node && panel.contains(event.target)) return
+      const rect = anchor.getBoundingClientRect()
+      const viewport = win.visualViewport
+      const left = viewport?.offsetLeft ?? 0
+      const top = viewport?.offsetTop ?? 0
+      const w = viewport?.width ?? win.innerWidth
+      const h = viewport?.height ?? win.innerHeight
+      const width = Math.min(580, w - 24)
+      const start = rect.left > left + w / 2 ? rect.right - width : rect.left
+      const above = rect.top - top >= top + h - rect.bottom
+      const space = (above ? rect.top - top : top + h - rect.bottom) - 18
+      const height = Math.min(456, h - 24, Math.max(space, 304))
+      const y = above ? rect.top - height - 6 : rect.bottom + 6
+      Object.assign(panel.style, {
+        left: Math.max(left + 12, Math.min(start, left + w - width - 12)) + 'px',
+        top: Math.max(top + 12, Math.min(y, top + h - height - 12)) + 'px',
+        width: width + 'px', height: height + 'px',
+      })
+    }
+    const outside = (event: PointerEvent) => {
+      const path = event.composedPath()
+      if (!path.includes(panel) && !path.includes(anchor)) close()
+    }
+    reposition()
+    if (win.matchMedia('(pointer: fine)').matches) search.current?.focus({ preventScroll: true })
+    else panel.focus({ preventScroll: true })
+    doc.addEventListener('pointerdown', outside, true)
+    win.addEventListener('resize', reposition)
+    win.addEventListener('scroll', reposition, true)
+    win.visualViewport?.addEventListener('resize', reposition)
+    win.visualViewport?.addEventListener('scroll', reposition)
+    return () => {
+      doc.removeEventListener('pointerdown', outside, true)
+      win.removeEventListener('resize', reposition)
+      win.removeEventListener('scroll', reposition, true)
+      win.visualViewport?.removeEventListener('resize', reposition)
+      win.visualViewport?.removeEventListener('scroll', reposition)
+    }
+  }, [trigger])
+
+  useLayoutEffect(() => {
+    if (!list.current) return
+    list.current.scrollTop = 0
+    menu.current?.querySelector<HTMLElement>('nav [aria-pressed="true"]')?.scrollIntoView({ block: 'nearest' })
+  }, [source, family, allSources, query])
+
+  useEffect(() => {
+    if (!notice) return
+    const timer = window.setTimeout(() => setNotice(''), 2500)
+    return () => window.clearTimeout(timer)
+  }, [notice])
+
+  async function refresh() {
+    if (refreshing || busy) return
+    setRefreshing(true)
+    setError('')
+    setNotice('')
+    try {
+      const relay = allSources ? routes.some(row => row.source === 'guga') : source === 'guga'
+      if (relay) await refreshModels()
+      await load(allSources || !relay)
+      setNotice('目录已刷新')
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : '刷新失败，请稍后重试。')
+    } finally {
+      setRefreshing(false)
+    }
+  }
+
+  async function choose(next: ModelSelection) {
+    if (busy) return
+    setError('')
+    setSaving(true)
+    try {
+      await submit(next)
+      if (menu.current) close(true)
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : '模型切换失败，请重试')
+      setSaving(false)
+    }
+  }
+
+  function changeQuery(value: string) {
+    setQuery(value)
+    setSeries(undefined)
+    if (!value.trim()) setAllSources(false)
+    setNotice('')
+  }
+
+  function keyboard(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.nativeEvent.isComposing) return
+    const target = event.target as HTMLElement
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      event.stopPropagation()
+      if (query) { changeQuery(''); search.current?.focus() }
+      else close(true)
+      return
+    }
+    if (target.tagName === 'SELECT' || (!event.key.startsWith('Arrow') && event.key !== 'Enter')) return
+    const nav = !!target.closest('nav')
+    const buttons = (inNav: boolean) => Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>(
+      inNav ? 'nav button' : '.guga-model-row:not(:disabled)'))
+    const rows = buttons(nav)
+    const index = rows.indexOf(target as HTMLButtonElement)
+    if (target === search.current && event.key === 'Enter' && searching && rows.length === 1) {
+      event.preventDefault()
+      rows[0].click()
+      return
+    }
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault()
+      const step = event.key === 'ArrowDown' ? 1 : -1
+      rows[index < 0 ? (step > 0 ? 0 : rows.length - 1) : (index + step + rows.length) % rows.length]?.focus()
+    } else if (index >= 0 && event.key === (nav ? 'ArrowRight' : 'ArrowLeft')) {
+      event.preventDefault()
+      const other = buttons(!nav)
+      ;(other.find(button => button.getAttribute('aria-pressed') === 'true') ?? other[0])?.focus()
+    }
+  }
+
+  function category(label: string, count: number, next?: string) {
+    return <button type="button" key={next ?? 'all'} aria-pressed={!allSources && next === family}
+      onClick={() => { setAllSources(false); setSeries(next) }}>
+      <span>{label}</span><small>{count}</small>
+    </button>
+  }
+
+  return <div ref={menu} className="guga-model-menu" id={id} data-guga-theme={theme}
+    data-source={branded ? 'guga' : 'native'}
+    style={branded ? { '--guga-terrain': `url("${terrain}")` } as CSSProperties : undefined}
+    role="dialog" aria-label="选择模型" tabIndex={-1} onKeyDown={keyboard} aria-busy={busy || refreshing}
+    onBlur={event => {
+      const next = event.relatedTarget
+      if (next && next !== trigger.current && !event.currentTarget.contains(next)) close()
+    }}>
+    <div className="guga-model-header">
+      <div className="guga-model-sources" role="group" aria-label="模型来源">
+        {(Object.keys(sources) as Source[]).map(key => <button type="button" key={key}
+          aria-label={sources[key]} aria-pressed={!allSources && source === key} onClick={() => {
+            setSource(key); setAllSources(false); setSeries(undefined); setNotice(''); setError('')
+          }}>
+          {key === 'guga' && branded ? <img src={theme === 'dark' ? darkLogo : lightLogo} alt=""/> : sources[key]}
+        </button>)}
+      </div>
+      <div className="guga-model-search">
+        <Icon name="search"/>
+        <input ref={search} type="search" aria-label="搜索模型或分组" placeholder="搜索模型、分组或倍率"
+          value={query} onChange={event => changeQuery(event.target.value)}/>
+        {query && <button type="button" aria-label="清空搜索" onClick={() => { changeQuery(''); search.current?.focus() }}>
+          <Icon name="close"/>
+        </button>}
+      </div>
+      <button type="button" className="guga-model-refresh" aria-label="刷新目录" title="刷新目录"
+        disabled={refreshing || busy} onClick={() => void refresh()}>
+        <Icon name="refresh"/><span>{refreshing ? '刷新中' : '刷新目录'}</span>
+      </button>
+    </div>
+    {(error || state.error) && <p role="alert" className="guga-model-note">{error || state.error}</p>}
+    <div className="guga-model-columns">
+      <nav aria-label="模型系列">
+        {searching && <button type="button" aria-pressed={allSources}
+          onClick={() => { setAllSources(true); setSeries(undefined) }}>
+          <span>全部来源</span><small>{sections.length}</small>
+        </button>}
+        {category('全部模型', counts[source])}
+        {categories.map(([name, { count }]) => category(name, count, name))}
+      </nav>
+      <div className="guga-model-list" ref={list} role="group" aria-label="模型与分组">
+        {visible.map(section => <section key={section.key}>
+          <div className="guga-model-heading">
+            <strong>{section.name}</strong>
+            <small>{allSources ? sources[section.source] : section.rows.length + (section.source === 'guga' ? ' 个分组' : ' 个来源')}</small>
+          </div>
+          {section.rows.map(row => {
+            const active = selected(row, selection)
+            const title = row.title
+            return <button type="button" className="guga-model-row" key={row.id} title={title}
+              aria-label={title + (row.badge ? ' ' + row.badge : '')} aria-pressed={active} disabled={busy}
+              onClick={() => active ? close(true) : void choose({ provider: row.provider.id, model: row.model.id })}>
+              <span>{section.name === row.name ? row.label : row.title}</span>
+              {row.badge && <small>{row.badge}</small>}
+              {active && <Icon name="check"/>}
+            </button>
+          })}
+        </section>)}
+        {!visible.length && <p className="guga-model-note guga-model-empty" role="status">
+          {refreshing || (state.status === 'loading' && !routes.length) ? '正在加载模型…'
+            : searching ? (sections.length ? '其他来源有匹配项，请查看「全部来源」。' : '没有匹配的模型') : source === 'official' || source === 'custom'
+              ? '暂无可用模型，请在 DSH 设置中配置。' : '暂无模型，请点「刷新目录」。'}
+        </p>}
+        {state.failures.filter(failure => allSources || sourceOf(failure.id) === source).map(failure =>
+          <p className="guga-model-note" key={failure.id}>{failure.name}：{failure.message}</p>)}
+      </div>
+    </div>
+    <div className="guga-model-footer">
+      <span className="guga-model-status" role="status" title={current?.title}>
+        {notice || (current ? <><span><i/>{current.name}</span><span>{current.label}</span></> : selection && state.routable === false
+          ? '当前模型不可用' : '请选择模型')}
+      </span>
+      {current && levels && levels.efforts.length > 0 && <label className="guga-model-effort">
+        推理力度
+        <select aria-label="推理力度" value={effort ?? ''} disabled={busy}
+          onChange={event => void choose({ provider: current.provider.id, model: current.model.id,
+            ...(event.target.value && { reasoningEffort: event.target.value }) })}>
+          {!levels.defaultEffort && <option value="">默认</option>}
+          {levels.efforts.filter(item => !hideOff || item.id !== 'off' || item.id === levels.defaultEffort)
+            .map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+        </select>
+      </label>}
+    </div>
+  </div>
 }

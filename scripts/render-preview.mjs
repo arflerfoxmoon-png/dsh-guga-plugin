@@ -123,94 +123,196 @@ async function checkSettings(page, colorScheme, width) {
   assert.equal(await toggle.count(), 0)
   assert.equal(await check.count(), 0)
 }
+
+async function checkMenu(page, colorScheme, width) {
+  const errors = []
+  let refreshes = 0
+  let response = 200
+  let reads = 0
+  const usage = [
+    ['guga', 'DeepSeek-0.08x-福利::deepseek-v4-flash', 8],
+    ['guga', 'DeepSeek-0.08x-福利::deepseek-v4-pro', 4],
+    ['deepseek-account', 'deepseek-v4-pro', 1],
+    ['deepseek-official', 'deepseek-v4-flash', 2],
+    ['custom-b', 'gpt-4o', 3],
+  ]
+  page.on('pageerror', error => errors.push(error.message))
+  page.on('console', message => {
+    if (/two children with the same key|unique "key"|Each child in a list/i.test(message.text())) errors.push(message.text())
+  })
+  await page.route('https://guga.preview/guga/modelUsage', route => {
+    const request = route.request()
+    if (request.method() !== 'GET' || request.headers()['x-dsh-guga'] !== '1') errors.push('Unprotected history request')
+    reads++
+    return route.fulfill({ json: { usage } })
+  })
+  await page.route('https://guga.preview/guga/refreshModels', route => {
+    const request = route.request()
+    if (request.method() !== 'POST' || request.headers()['x-dsh-guga'] !== '1') errors.push('Unprotected refresh request')
+    refreshes++
+    return route.fulfill({ status: response, json: { ok: response === 200 } })
+  })
+  const body = page.locator('body')
+  const trigger = page.getByRole('button', { name: /^模型：/ })
+  const menu = page.getByRole('dialog', { name: '选择模型' })
+  const search = menu.getByRole('searchbox')
+  const rows = menu.locator('.guga-model-row')
+  const button = name => menu.getByRole('button', { name })
+  const effort = menu.getByRole('combobox', { name: '推理力度' })
+  const open = async path => {
+    const request = page.waitForResponse(r => r.url().endsWith('/guga/modelUsage'))
+    await page.goto('https://guga.preview/?' + path)
+    await (await request).finished()
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))))
+    await trigger.click()
+    await menu.waitFor()
+  }
+  const capture = async (state, branded) => {
+    await page.mouse.move(0, 0)
+    assert.equal(await menu.getAttribute('data-source'), branded ? 'guga' : 'native')
+    assert.equal(await menu.locator('img').count(), branded ? 1 : 0)
+    assert.equal(await menu.evaluate(el => getComputedStyle(el, '::after').maskImage !== 'none'), branded)
+    const layout = await menu.evaluate(el => {
+      const rect = el.getBoundingClientRect()
+      const left = el.querySelector('nav').getBoundingClientRect()
+      const right = el.querySelector('.guga-model-list').getBoundingClientRect()
+      return {
+        within: rect.left >= 0 && rect.top >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight,
+        columns: left.width > 75 && left.right <= right.left && right.height > 80,
+        clipped: Array.from(el.querySelectorAll('button, section, nav, .guga-model-list, .guga-model-header, .guga-model-footer'))
+          .filter(x => x.scrollWidth > x.clientWidth + 1).map(x => x.innerText),
+      }
+    })
+    assert.deepEqual(layout, { within: true, columns: true, clipped: [] }, state + ' @ ' + width + ' ' + JSON.stringify(layout))
+    await page.screenshot({ path: resolve(output, 'menu-' + state + '-' + colorScheme + '-' + width + '.png') })
+  }
+  await open('models')
+  assert.match(await rows.first().getAttribute('aria-label'), /deepseek-v4-flash · DeepSeek-0.08x-福利/)
+  assert.equal(await menu.locator('.guga-model-row[aria-pressed=true]').count(), 1)
+  assert.equal(await trigger.evaluate(el => el.clientHeight < 40), true)
+  await capture('guga', true)
+  await button(/^GPT( |$)/).first().click()
+  await capture('long', true)
+  await button(/^DeepSeek( |$)/).first().click()
+  assert.equal(await rows.count(), 4)
+  await search.fill('0.8× pro')
+  assert.equal(await rows.count(), 1)
+  await search.press('ArrowDown')
+  assert.equal(await rows.first().evaluate(el => el === document.activeElement), true)
+  await page.keyboard.press('ArrowLeft')
+  assert.equal(await menu.locator('nav button:focus').count(), 1)
+  await page.keyboard.press('ArrowRight')
+  assert.equal(await rows.first().evaluate(el => el === document.activeElement), true)
+  await page.keyboard.press('Escape')
+  assert.equal(await search.inputValue(), '')
+  assert.equal(await menu.isVisible(), true)
+  await search.fill('missing-model')
+  await menu.getByText('没有匹配的模型').waitFor()
+  await search.fill('开发环境')
+  await menu.getByText(/其他来源有匹配项/).waitFor()
+  await button(/^全部来源/).click()
+  assert.equal(await rows.count(), 3)
+  await button('清空搜索').click()
+  await search.fill('flash 福利')
+  await search.press('Enter')
+  await menu.waitFor({ state: 'hidden' })
+  assert.equal(await body.getAttribute('data-selected'), 'guga/DeepSeek-0.08x-福利::deepseek-v4-flash')
+  assert.equal(await trigger.evaluate(el => el === document.activeElement), true)
+  await trigger.click()
+  assert.equal(await effort.count(), 0)
+  await search.fill('0.8x pro')
+  await rows.first().click()
+  await trigger.click()
+  assert.equal(await effort.inputValue(), 'high')
+  await effort.selectOption('medium')
+  await menu.waitFor({ state: 'hidden' })
+  assert.equal(await body.getAttribute('data-effort'), 'medium')
+  assert.equal(await body.getAttribute('data-selected'), 'guga/DeepSeek-0.8x-破甲::deepseek-v4-pro')
+  assert.equal(refreshes, 0)
+  assert.equal(reads, 1)
+  assert.equal(await body.getAttribute('data-loads'), '0')
+
+  for (const [source, title, query, id, state] of [
+    ['官方 API', /DeepSeek V4 Flash · DeepSeek API/, '账号 pro', 'deepseek-account/deepseek-v4-pro', 'official'],
+    ['自定义 API', /GPT-4o · 备用线路/, '备用 GPT', 'custom-b/gpt-4o', 'custom'],
+  ]) {
+    await trigger.click()
+    await button(source).click()
+    assert.match(await rows.first().getAttribute('aria-label'), title)
+    await search.fill(query)
+    assert.equal(await rows.count(), 1)
+    await search.press('Enter')
+    await menu.waitFor({ state: 'hidden' })
+    assert.equal(await body.getAttribute('data-selected'), id)
+    await trigger.click()
+    await capture(state, false)
+    assert.equal(await effort.inputValue(), 'high')
+    await effort.selectOption('medium')
+    await menu.waitFor({ state: 'hidden' })
+    assert.equal(await body.getAttribute('data-selected'), id)
+    assert.equal(await body.getAttribute('data-effort'), 'medium')
+    await trigger.click()
+    await button('刷新目录').click()
+    await menu.getByText('目录已刷新').waitFor()
+    assert.equal(await body.getAttribute('data-native'), 'true')
+    await page.keyboard.press('Escape')
+    await menu.waitFor({ state: 'hidden' })
+  }
+  assert.equal(refreshes, 0)
+  assert.equal(reads, 1)
+  await trigger.click()
+  await button('咕嘎 API').click()
+  response = 502
+  await button('刷新目录').click()
+  await menu.getByRole('alert').waitFor()
+  assert.equal(await rows.count(), 11)
+  assert.equal(refreshes, 1)
+  await page.mouse.click(1, 1)
+  await menu.waitFor({ state: 'hidden' })
+  response = 200
+  await open('cold')
+  await menu.getByText('暂无模型，请点「刷新目录」。').waitFor()
+  assert.equal(refreshes, 1)
+  assert.equal(await body.getAttribute('data-loads'), '0')
+  await button('刷新目录').click()
+  await trigger.filter({ hasText: 'deepseek-v4-pro' }).waitFor()
+  assert.equal(refreshes, 2)
+  assert.equal(await body.getAttribute('data-loads'), '1')
+  assert.equal(await body.getAttribute('data-native'), 'false')
+  assert.equal(await effort.inputValue(), 'high')
+  await open('blank')
+  await search.fill('gpt-5.6-sol')
+  await rows.first().click()
+  await menu.waitFor({ state: 'hidden' })
+  assert.match(await body.getAttribute('data-selected'), /^guga\/.+::gpt-5\.6-sol$/)
+  assert.match(await trigger.getAttribute('aria-label'), /gpt-5\.6-sol/)
+  await open('models&reject')
+  await rows.first().click()
+  await menu.getByRole('alert').waitFor()
+  assert.match(await trigger.getAttribute('aria-label'), /deepseek-v4-pro/)
+  assert.equal(await rows.first().isEnabled(), true)
+  await page.setViewportSize({ width, height: 340 })
+  await capture('short', true)
+  assert.deepEqual(errors, [])
+}
+
 await mkdir(output, { recursive: true })
 await build({ root: 'preview', build: { outDir: built, emptyOutDir: false } })
 const browser = await chromium.launch({ executablePath: process.env.GUGA_PREVIEW_CHROMIUM })
 try {
   for (const colorScheme of ['light', 'dark']) {
-    for (const width of [564, 421, 390, 320]) {
-      const page = await browser.newPage({ viewport: { width, height: 900 }, colorScheme })
-      const errors = []
-      let refreshes = 0
-      let response = 200
+    for (const width of [1440, 564, 421, 390, 320]) {
+      const page = await browser.newPage({ viewport: { width, height: width < 400 ? 760 : 900 }, colorScheme, hasTouch: width < 400 })
       page.setDefaultTimeout(4500)
-      page.on('pageerror', error => errors.push(error.message))
       await page.route('https://guga.preview/**', async route => {
         const pathname = new URL(route.request().url()).pathname
         if (pathname === '/guga/status') return route.fulfill({ json: account })
-        if (pathname === '/guga/refreshModels') {
-          if (route.request().method() !== 'POST' || route.request().headers()['x-dsh-guga'] !== '1') {
-            errors.push('Refresh must use the protected POST route')
-          }
-          refreshes++
-          await route.fulfill({ status: response, json: { ok: response === 200 } })
-          return
-        }
         const file = pathname.startsWith('/assets/') ? resolve(built, 'assets', basename(pathname)) : resolve(built, 'index.html')
         await route.fulfill({ path: file, body: await readFile(file) })
       })
-      await checkSettings(page, colorScheme, width)
-      await page.goto('https://guga.preview/?models')
-      const trigger = page.getByRole('button', { name: /^模型：/ })
-      await trigger.click()
-      const menu = page.getByRole('dialog', { name: '选择模型' })
-      await menu.getByRole('button', { name: '官方 API' }).waitFor()
-      await page.screenshot({ path: resolve(output, `menu-sources-${colorScheme}-${width}.png`) })
-      await menu.getByRole('button', { name: '咕嘎 API' }).click()
-      const series = menu.getByRole('button', { name: /^DeepSeek / })
-      await series.click()
-      await page.screenshot({ path: resolve(output, `menu-groups-${colorScheme}-${width}.png`) })
-      const pro = menu.getByRole('button', { name: /deepseek-v4-pro/ })
-      await pro.press('Enter')
-      const leaf = menu.getByRole('button', { name: /DeepSeek-0.08x-福利/ })
-      await leaf.waitFor()
-      if (!(await leaf.innerText()).includes('0.08x') || await menu.locator('.guga-model-leaf').count() !== 2) {
-        throw new Error('Expected both price groups')
-      }
-      await page.screenshot({ path: resolve(output, `menu-models-${colorScheme}-${width}.png`) })
-      await pro.click()
-      await menu.getByRole('button', { name: /deepseek-v4-flash/ }).click()
-      await leaf.click()
-      if (!(await trigger.getAttribute('aria-label')).includes('deepseek-v4-flash · DeepSeek-0.08x-福利')) {
-        throw new Error('Grouped model did not become the exact active route')
-      }
-      await trigger.click()
-      await menu.getByRole('searchbox').fill('0.8x pro')
-      await menu.getByRole('button', { name: /deepseek-v4-pro/ }).waitFor()
-      await page.keyboard.press('Escape')
-      await menu.waitFor({ state: 'hidden' })
-      const loadCount = () => page.locator('body').getAttribute('data-loads')
-      if (refreshes || await loadCount() !== '0') throw new Error('Automatic directory fetch')
-      response = 502
-      await trigger.click()
-      await menu.getByRole('button', { name: '刷新目录' }).click()
-      await menu.getByRole('alert').waitFor()
-      await menu.getByRole('button', { name: '咕嘎 API' }).click()
-      await series.waitFor()
-      if (refreshes !== 1) throw new Error('Unexpected retries')
-      response = 200
-      await page.goto('https://guga.preview/?cold')
-      await trigger.click()
-      await menu.getByText('暂无模型，请点「刷新目录」。').waitFor()
-      if (refreshes !== 1 || await loadCount() !== '0') throw new Error('Cold open initiated I/O')
-      await menu.getByRole('button', { name: '刷新目录' }).click()
-      await trigger.filter({ hasText: 'deepseek-v4-pro' }).waitFor({ timeout: 3000 })
-      if (refreshes !== 2 || await loadCount() !== '1' || !(await trigger.innerText()).includes('high')) {
-        throw new Error('Explicit refresh failed')
-      }
-      await menu.locator('.guga-model-effort').click()
-      await menu.getByRole('button', { name: /High/ }).waitFor({ timeout: 3000 })
-      await page.goto('https://guga.preview/?blank')
-      await trigger.click()
-      await menu.getByRole('searchbox').fill('gpt-5.6-sol')
-      await menu.getByRole('button', { name: /gpt-5.6-sol/ }).click()
-      await menu.waitFor({ state: 'hidden' })
-      const route = await page.locator('body').getAttribute('data-selected')
-      if (!route?.startsWith('guga/') || !route.endsWith('::gpt-5.6-sol')
-        || !(await trigger.getAttribute('aria-label')).includes('gpt-5.6-sol')) {
-        throw new Error('Blank session lost the acknowledged model before the first projection')
-      }
-      if (errors.length) throw new Error(errors.join('\n'))
+      if (width !== 1440) await checkSettings(page, colorScheme, width)
+      await checkMenu(page, colorScheme, width)
+      console.log('OK', colorScheme, width)
       await page.close()
     }
   }

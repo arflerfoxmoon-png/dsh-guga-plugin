@@ -14,7 +14,7 @@ interface AccountOptions {
   baseURL: string
   fetcher: Fetch
   readKey(): Promise<string | undefined>
-  saveKey(key: string): Promise<void>
+  saveKey(key: string, userId?: number): Promise<void>
   deleteKey(): Promise<void>
   onChange(connected: boolean): void
   open(url: string): Promise<void>
@@ -149,7 +149,8 @@ export class Account {
   private async accept(key: string, generation: number, user: Record<string, unknown>) {
     return this.queue(async () => {
       if (generation !== this.generation) return false
-      await this.options.saveKey(key)
+      const id = numeric(user.id)
+      await this.options.saveKey(key, id && Number.isSafeInteger(id) && id > 0 ? id : undefined)
       this.credentialBlocked = false
       this.wallet.authorize(key, user)
       this.options.onChange(true)
