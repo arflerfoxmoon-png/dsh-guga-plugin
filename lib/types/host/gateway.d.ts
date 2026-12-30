@@ -20,7 +20,7 @@ export declare function requestJSON(fetcher: Fetch, baseURL: string, path: strin
     timeoutMs?: number;
 }): Promise<Record<string, unknown>>;
 export declare function payload(json: Record<string, unknown>): Record<string, unknown>;
-export declare function ttl<K, V>(lifetime: number, read: (key: K) => Promise<V>, changed?: (value?: V, previous?: V) => void): {
+export declare function ttl<K, V>(lifetime: number, read: (key: K) => Promise<V>, changed?: (value: V | undefined, previous: V | undefined, key: K) => void): {
     peek(key: K): V | undefined;
     refresh(key: K): Promise<V>;
     get(key: K): Promise<V>;

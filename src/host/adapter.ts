@@ -5,7 +5,7 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import { attributionHeaders, LlmAdapter, LlmError, type GenerateOptions, type LlmResolvedModelInfo, type ReasoningEffortId, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { DISPLAY_NAME, modelFamily, splitRoute, type ModelMeta, type Wire } from '../protocol.ts'
 import type { Fetch } from './gateway.ts'
-import { modelCaps } from './model-caps.ts'
+import { modelCaps, windowLabel } from './model-caps.ts'
 import { groupHeaders, type PricingRoute } from './pricing.ts'
 import { prepare, serialize } from './wire-request.ts'
 import { parseStream, RoutingGroupError } from './wire-stream.ts'
@@ -45,6 +45,8 @@ interface Dependencies {
   routes(key?: string): Promise<PricingRoute[]>
   refreshRoutes?(key: string): Promise<PricingRoute[]>
   cachedRoutes(key?: string): PricingRoute[]
+  cachedWindow?(key: string, id: string): Promise<number | undefined>
+  legacyCatalog?: boolean
   endpoint(): string
   disabled(): readonly string[]
   meta(model: string): { config?: ModelMeta; ui?: ModelMeta }
@@ -58,17 +60,24 @@ export class GugaAdapter extends LlmAdapter {
 
   override providerInfo(provider: string) { return { id: provider, name: DISPLAY_NAME } }
 
-  private modelInfo(provider: string, id: string, route?: PricingRoute): LlmResolvedModelInfo {
+  private modelInfo(provider: string, id: string, route?: PricingRoute, cached?: number): LlmResolvedModelInfo {
     const { model, group } = splitRoute(id)
     const overrides = this.deps.meta(model)
-    const { contextWindow, input, reasoning, maxTokens } = modelCaps(model, route?.tags ?? [], route?.meta, overrides.config, overrides.ui)
+    const caps = modelCaps(model, route?.tags ?? [], route?.meta, overrides.config, overrides.ui, cached)
+    const { contextWindow, input, reasoning, maxTokens } = caps
+    const label = windowLabel(caps)
+    const text = route && route.badge !== '—' ? route.badge + ' · ' + label : label
+    // 0.2.0/0.2.1 only pass the name and description to the web selector.
+    const description = this.deps.legacyCatalog && text
+      ? [DISPLAY_NAME + ' · ' + text, route?.description].filter(Boolean).join('\n') : route?.description
     const efforts = reasoning?.map(id => ({ id: brandString<ReasoningEffortId>(id), name: id })) ?? []
     const defaultEffort = efforts.find(effort => effort.id === 'medium') ?? efforts[0]
     return {
       provider, id, name: group ? `${model} │ ${group}` : model,
-      description: route?.description, inputModalities: input,
-      badge: route && route.badge !== '—' ? { text: route.badge, tone: 'neutral' } : undefined,
-      context: { contextWindow: contextWindow ?? 200_000 }, defaultMaxTokens: maxTokens,
+      description, inputModalities: input,
+      badge: text ? { text, tone: 'neutral' } : undefined,
+      context: { contextWindow },
+      defaultMaxTokens: maxTokens && maxTokens > 0 && maxTokens < contextWindow ? maxTokens : undefined,
       reasoning: defaultEffort ? { efforts, defaultEffort: defaultEffort.id } : undefined,
     }
   }
@@ -80,8 +89,10 @@ export class GugaAdapter extends LlmAdapter {
   }
 
   override async resolveModel(provider: string, model: string) {
-    const route = this.deps.cachedRoutes(await this.deps.key()).find(route => route.id === model)
-    return this.modelInfo(provider, model, route)
+    const key = await this.deps.key()
+    const route = this.deps.cachedRoutes(key).find(route => route.id === model)
+    const cached = !route && key ? await this.deps.cachedWindow?.(key, model) : undefined
+    return this.modelInfo(provider, model, route, cached)
   }
 
   override async *stream(options: GenerateOptions): AsyncGenerator<StreamChunk> {

@@ -12,6 +12,7 @@ import { BASE_URL, DIRECT_ENDPOINT, PROVIDER, type Status } from './protocol.ts'
 import { Account, openInSystemBrowser } from './host/account.ts'
 import { GugaAdapter } from './host/adapter.ts'
 import { registerCatalogTool } from './host/catalog-tool.ts'
+import { ContextWindows } from './host/context-windows.ts'
 import { endpoint, GatewayError, object, str } from './host/gateway.ts'
 import { registerImageTool } from './host/image-tool.ts'
 import { accountPartition, ModelHistory } from './host/model-usage.ts'
@@ -67,9 +68,14 @@ export function apply(ctx: Context, config: Options): void {
     const profile = scope.get('profileContext') as { dir?: string }
     if (!profile?.dir) return
     const service = new ModelHistory(profile.dir)
+    const windows = new ContextWindows(profile.dir, siteId)
+    catalog.windows = windows
     history = service
     scope.on('session/event', (session, event) => service.observe(session, event, registration ? partition : undefined))
-    scope.effect(() => () => { if (history === service) history = undefined })
+    scope.effect(() => () => {
+      if (history === service) history = undefined
+      if (catalog.windows === windows) catalog.windows = undefined
+    })
   })
 
   const account = new Account({
@@ -94,6 +100,8 @@ export function apply(ctx: Context, config: Options): void {
   const adapter = new GugaAdapter({
     key: () => account.key(), routes: key => catalog.routes(key),
     refreshRoutes: key => catalog.refresh(key),
+    cachedWindow: (key, id) => catalog.cachedWindow(key, id),
+    legacyCatalog: !forwardsModels,
     cachedRoutes: key => catalog.cachedRoutes(key), endpoint: () => baseURL,
     disabled: () => [], meta: () => ({}), antiDegrade: () => false,
     attachments: () => ctx.get('attachments'), fetcher: fetch,
@@ -125,7 +133,7 @@ export function apply(ctx: Context, config: Options): void {
       else registration = ctx.llm.registerAdapter([PROVIDER], adapter)
     } else {
       partition = undefined
-      catalog.clear()
+      catalog.clear(true)
       registration?.()
       registration = undefined
     }

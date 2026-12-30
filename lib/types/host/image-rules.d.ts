@@ -10,7 +10,7 @@ export declare function imageRules(route: PricingRoute): {
     readonly funding: "wallet";
     readonly referenceImages: boolean;
     readonly editing: boolean;
-    readonly maxReferences: 0 | 1 | 10 | 6;
+    readonly maxReferences: 0 | 1 | 6 | 10;
     readonly referenceTool: "guga_image_references" | undefined;
     readonly endpoints: {
         readonly generate: "/v1/chat/completions" | "/v1/images/generations" | "/v1beta/models/{model}:generateContent";
@@ -32,7 +32,7 @@ export declare function imageRules(route: PricingRoute): {
     funding: "wallet";
     referenceImages: boolean;
     editing: boolean;
-    maxReferences: 0 | 1 | 10 | 6;
+    maxReferences: 0 | 1 | 6 | 10;
     referenceTool: "guga_image_references" | undefined;
     endpoints: {
         readonly generate: "/v1/chat/completions" | "/v1/images/generations" | "/v1beta/models/{model}:generateContent";
@@ -53,7 +53,7 @@ export declare function imageRules(route: PricingRoute): {
     funding: "wallet";
     referenceImages: boolean;
     editing: boolean;
-    maxReferences: 0 | 1 | 10 | 6;
+    maxReferences: 0 | 1 | 6 | 10;
     referenceTool: "guga_image_references" | undefined;
     endpoints: {
         readonly generate: "/v1/chat/completions" | "/v1/images/generations" | "/v1beta/models/{model}:generateContent";
@@ -75,7 +75,7 @@ export declare function imageRules(route: PricingRoute): {
     funding: "wallet";
     referenceImages: boolean;
     editing: boolean;
-    maxReferences: 0 | 1 | 10 | 6;
+    maxReferences: 0 | 1 | 6 | 10;
     referenceTool: "guga_image_references" | undefined;
     endpoints: {
         readonly generate: "/v1/chat/completions" | "/v1/images/generations" | "/v1beta/models/{model}:generateContent";
@@ -96,7 +96,7 @@ export declare function imageRules(route: PricingRoute): {
     funding: "wallet";
     referenceImages: boolean;
     editing: boolean;
-    maxReferences: 0 | 1 | 10 | 6;
+    maxReferences: 0 | 1 | 6 | 10;
     referenceTool: "guga_image_references" | undefined;
     endpoints: {
         readonly generate: "/v1/chat/completions" | "/v1/images/generations" | "/v1beta/models/{model}:generateContent";
@@ -121,7 +121,7 @@ export declare function imageRules(route: PricingRoute): {
     funding: "wallet";
     referenceImages: boolean;
     editing: boolean;
-    maxReferences: 0 | 1 | 10 | 6;
+    maxReferences: 0 | 1 | 6 | 10;
     referenceTool: "guga_image_references" | undefined;
     endpoints: {
         readonly generate: "/v1/chat/completions" | "/v1/images/generations" | "/v1beta/models/{model}:generateContent";
@@ -140,7 +140,7 @@ export declare function imageRules(route: PricingRoute): {
     funding: "wallet";
     referenceImages: boolean;
     editing: boolean;
-    maxReferences: 0 | 1 | 10 | 6;
+    maxReferences: 0 | 1 | 6 | 10;
     referenceTool: "guga_image_references" | undefined;
     endpoints: {
         readonly generate: "/v1/chat/completions" | "/v1/images/generations" | "/v1beta/models/{model}:generateContent";

@@ -70,7 +70,8 @@ it.each([false, true])('populates the directory on explicit refresh, forwards mo
   expect(await adapter.listModels('guga')).toEqual([])
   expect(fetcher).not.toHaveBeenCalled()
   read.mockResolvedValueOnce(Response.json({
-    group_refs: { fast: '#1' }, data: [{ model_name: 'test-model', enable_groups: ['fast'] }],
+    group_refs: { fast: '#1' }, group_ratio: { fast: 0.08 }, usable_group: { fast: 'Fast route' },
+    data: [{ model_name: 'test-model', enable_groups: ['fast'], context_length: 1_234_567 }],
   })).mockResolvedValueOnce(new Response(null, { status: 502 }))
   const ok = { status: 200, body: { ok: true } }
   expect(await Promise.all([refresh(), refresh()])).toEqual([ok, ok])
@@ -83,7 +84,10 @@ it.each([false, true])('populates the directory on explicit refresh, forwards mo
   }
   expect(read).toHaveBeenCalledTimes(1)
   expect((await refresh()).status).toBe(502)
-  expect(await adapter.listModels('guga')).toMatchObject([{ id: 'fast::test-model' }])
+  expect(await adapter.listModels('guga')).toMatchObject([{
+    id: 'fast::test-model', context: { contextWindow: 1_234_567 }, badge: { text: '0.08x · 1.2m' },
+    description: forwardsModels ? 'Fast route' : '咕嘎 API · 0.08x · 1.2m\nFast route',
+  }])
   identity = 'b'
   expect(await adapter.listModels('guga')).toEqual([])
   expect(read).toHaveBeenCalledTimes(2)

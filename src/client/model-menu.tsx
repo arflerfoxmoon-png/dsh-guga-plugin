@@ -338,17 +338,19 @@ function Picker({ id, trigger, routes, current, selection, effort, state, usage,
       <div className="guga-model-list" ref={list} role="group" aria-label="模型与分组">
         {visible.map(section => <section key={section.key}>
           <div className="guga-model-heading">
-            <strong>{section.name}</strong>
+            <strong>{section.name}{section.capacity && <span className="guga-model-window"
+              title={'上下文窗口 ' + section.capacity}>{section.capacity}</span>}</strong>
             <small>{allSources ? sources[section.source] : section.rows.length + (section.source === 'guga' ? ' 个分组' : ' 个来源')}</small>
           </div>
           {section.rows.map(row => {
             const active = selected(row, selection)
             const title = row.title
+            const badge = section.capacity ? row.rate : row.badge
             return <button type="button" className="guga-model-row" key={row.id} title={title}
               aria-label={title + (row.badge ? ' ' + row.badge : '')} aria-pressed={active} disabled={busy}
               onClick={() => active ? close(true) : void choose({ provider: row.provider.id, model: row.model.id })}>
               <span>{section.name === row.name ? row.label : row.title}</span>
-              {row.badge && <small>{row.badge}</small>}
+              {badge && <small>{badge}</small>}
               {active && <Icon name="check"/>}
             </button>
           })}

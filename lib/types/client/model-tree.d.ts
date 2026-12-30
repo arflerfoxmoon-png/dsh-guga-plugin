@@ -12,6 +12,8 @@ export declare function indexRoutes(groups: readonly ModelProviderGroup[], resol
     provider: import("@deepseek-ai/dsh-api-settings-controller/types").ModelProviderGroup;
     model: import("@deepseek-ai/dsh-api-settings-controller/types").ModelCatalogModel;
     badge: string;
+    capacity: string | undefined;
+    rate: string;
     name: string;
     label: string;
     series: string;
@@ -28,6 +30,7 @@ type Section = {
     series: string;
     rows: Choice[];
     uses: number;
+    capacity?: string;
 };
 export declare function matchingModels(routes: Choice[], query: string, usage?: ModelUsage): {
     sections: Section[];

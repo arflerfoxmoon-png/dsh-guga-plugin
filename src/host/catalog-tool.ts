@@ -2,6 +2,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { PROVIDER } from '../protocol.ts'
 import { imageRules } from './image-rules.ts'
+import { windowLabel } from './model-caps.ts'
 import type { PricingRoute } from './pricing.ts'
 
 type Search = { group?: string; model?: string; kind?: 'chat' | 'image' | 'video'; offset?: number }
@@ -40,7 +41,9 @@ export function catalogPage(routes: readonly PricingRoute[], search: Search) {
         requiredImages: 1, minSeconds: 4, maxSeconds: 15, resolutions: ['480P', '768P'], endpoint: '/v1/videos' } : undefined,
       chat: route.video || route.imageWire ? undefined : {
         protocol: route.wire, inputs: route.meta.input, contextWindow: route.meta.contextWindow,
-        maxOutputTokens: route.meta.maxTokens, reasoning: route.meta.reasoning,
+        contextLabel: windowLabel(route.meta), contextSource: route.meta.contextSource,
+        maxInputTokens: route.meta.maxInputTokens, maxOutputTokens: route.meta.maxOutputTokens ?? route.meta.maxTokens,
+        reasoning: route.meta.reasoning,
         delegation: 'Use list_subagent_models to verify this exact Guga route is allowed before delegating.',
       },
     })),

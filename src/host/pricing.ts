@@ -1,7 +1,8 @@
 import { isDeepStrictEqual } from 'node:util'
 import { AUTO_GROUP, money, routeId, type ModelRoute } from '../protocol.ts'
 import { modelCaps, readMeta, wireFor } from './model-caps.ts'
-import { array, numeric, object, payload, requestJSON, str, strings, ttl, type Fetch } from './gateway.ts'
+import type { ContextWindows } from './context-windows.ts'
+import { array, GatewayError, numeric, object, payload, requestJSON, str, strings, ttl, type Fetch } from './gateway.ts'
 
 export interface Currency { quotaPerUnit: number; exchangeRate: number; displayType: string }
 export interface Site { currency: Currency; announcement?: string }
@@ -75,7 +76,7 @@ function routePricing(row: Record<string, unknown>, ratio: number | undefined): 
   }
 }
 
-export function parsePricing(body: unknown, currency: Currency): PricingRoute[] {
+export function parsePricing(body: unknown, currency: Currency, previous?: (id: string) => number | undefined): PricingRoute[] {
   const outer = object(body)
   const data = { ...outer, ...payload(outer) }
   const rows = array(Array.isArray(outer.data) ? outer.data : data.models ?? data.data)
@@ -97,13 +98,14 @@ export function parsePricing(body: unknown, currency: Currency): PricingRoute[] 
       : /^gemini-nano-banana-/.test(family) || (/^gemini-.*-image(?:-|$)/.test(family) && strings(row.enable_groups).includes('Nano-Banana-按次')) ? 'gemini-chat-image'
       : /^gemini-.*-image(?:-|$)/.test(family) ? (endpoints.includes('openai') && !endpoints.includes('gemini') ? 'gemini-chat-image' : 'gemini-image')
       : endpoints.includes('image-generation') || /^gpt-image-/.test(family) ? 'openai-image' : undefined
-    if (!model || (!video && !imageWire && (/^(image|video|audio|embedding|rerank|speech)/.test(kind) ||
+    if (!model || (!video && !imageWire && ((endpoints.length && endpoints.every(e => e === 'image-edit')) ||
+        /^(image|video|audio|embedding|rerank|speech)/.test(kind) ||
         /(?:^|[/-])(embedding|rerank|whisper|tts|dall-e|midjourney|imagen|sora|veo)(?:[/-]|$)|^gpt-image/i.test(model)))) continue
     const enabled = strings(row.enable_groups)
     const groups = enabled.includes('all') ? Object.keys(refs) : enabled.filter(group => groupRef(refs[group]))
     if (!groups.length) continue
     const tags = strings(row.tags)
-    const meta = modelCaps(model, tags, readMeta(row))
+    const reported = readMeta(row)
     const wire = wireFor(model, row.api_style ?? row.wire_protocol, row.supported_endpoint_types)
     for (const group of !video && !imageWire && hasRefs && autoGroups.some(group => groups.includes(group)) ? [...groups, AUTO_GROUP] : groups) {
       const auto = group === AUTO_GROUP
@@ -115,6 +117,8 @@ export function parsePricing(body: unknown, currency: Currency): PricingRoute[] 
           ? money(pricing.usdPerRequest * currency.exchangeRate, pricing.usdPerRequest * currency.exchangeRate < 0.1 ? 4 : 2) + '/次'
           : ratio !== undefined ? ratio.toLocaleString('en-US', { maximumFractionDigits: 4 }) + 'x' : '—'
       const id = routeId(group, model)
+      const saved = !reported.contextWindow && !reported.maxInputTokens ? previous?.(id) : undefined
+      const meta = modelCaps(model, tags, reported, undefined, undefined, saved)
       routes.set(id, {
         id, model, group, category: auto ? '智能路由' : categories.get(group) ?? '',
         description: auto ? autoGroups.filter(g => groups.includes(g)).join(' / ') : str(descriptions[group]),
@@ -128,6 +132,7 @@ export function parsePricing(body: unknown, currency: Currency): PricingRoute[] 
 }
 
 export class Catalog {
+  windows?: ContextWindows
   private readonly siteCache
   private readonly pricingCache
   constructor(baseURL: string, fetcher: Fetch, lifetime = 300_000, notify?: () => void) {
@@ -139,8 +144,19 @@ export class Catalog {
         requestJSON(fetcher, baseURL, '/api/dsh/v1/models', { key }),
         this.currency(),
       ])
-      return parsePricing(body, currency)
-    }, (next, previous) => {
+      const data = { ...body, ...payload(body) }
+      const rows = Array.isArray(body.data) ? body.data : data.models ?? data.data
+      // A malformed success response must not replace the last usable snapshot.
+      // An explicitly empty catalog or empty set of group grants is legitimate.
+      if (!Array.isArray(rows) || (rows.length && (!data.group_refs || typeof data.group_refs !== 'object'
+        || Array.isArray(data.group_refs) || !rows.some(row => str(object(row).model_name ?? object(row).model).trim())))) {
+        throw new GatewayError(502, '咕嘎模型目录格式异常', undefined, 'invalid')
+      }
+      const windows = this.windows
+      await windows?.ready
+      return parsePricing(body, currency, windows && (id => windows.get(key, id)))
+    }, (next, previous, key) => {
+      if (key) void this.windows?.replace(key, next ?? [])
       if (!isDeepStrictEqual(next, previous)) notify?.()
     })
   }
@@ -148,8 +164,17 @@ export class Catalog {
   async currency() { return (await this.site().catch(() => undefined))?.currency ?? defaultCurrency }
   // Host UI reads, including DSH's automatic reloads, are strictly local.
   cachedRoutes(key?: string) { return this.pricingCache.peek(key) ?? [] }
+  async cachedWindow(key: string, id: string) {
+    const windows = this.windows
+    await windows?.ready
+    return windows?.get(key, id)
+  }
   invalidate(key: string) { this.pricingCache.invalidate(key) }
   refresh(key: string) { return this.pricingCache.refresh(key) }
   routes(key?: string) { return this.pricingCache.get(key) }
-  clear() { this.siteCache.clear(); this.pricingCache.clear() }
+  clear(logout = false) {
+    this.siteCache.clear()
+    this.pricingCache.clear()
+    if (logout) void this.windows?.replace('', [])
+  }
 }

@@ -12,6 +12,9 @@ export type Wire = 'chat' | 'responses' | 'anthropic' | 'gemini';
 export type Input = 'text' | 'image';
 export interface ModelMeta {
     contextWindow?: number;
+    contextSource?: 'catalog' | 'input' | 'cached' | 'tag' | 'known' | 'estimate' | 'override';
+    maxInputTokens?: number;
+    maxOutputTokens?: number;
     maxTokens?: number;
     input?: Input[];
     reasoning?: string[];

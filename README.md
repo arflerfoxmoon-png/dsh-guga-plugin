@@ -1,5 +1,9 @@
 # 咕嘎 DSH 插件
 
+**0.3.19** 修复了 DeepSeek 等模型被误判为 200k 的问题。咕嘎 API 优先读取站点公布的上下文窗口，只有输入上限时按输入上限保守计算。模型名旁用 `1m`、`1.2m`、`200k` 等短写，实际计算使用精确值。最大输出量单独展示在 `guga_catalog`，不会自动作为每次请求的输出预算。
+
+更新后重启 DSH，在模型选择器里点「刷新目录」。最近一次确认的容量会在本机保留最多 7 天，按站点、授权和分组模型区分。缓存仅含加密摘要、容量和确认时间，不保存授权原文或对话。目录缺字段且没有缓存时，插件会参考已知型号和容量标签。仍然未知时用 `≈` 标出估算值，以便 DSH 仍能自动压缩对话。断开连接会清除该站点的容量缓存。
+
 **0.3.18** 适配了 DSH 0.4，并更新了模型选择器。咕嘎 API、官方 API 和自定义 API 都可以在左栏筛选系列，在右栏选择模型下的分组或来源。只有咕嘎 API 使用咕嘎标志、等高线和品牌色，其他来源沿用 DSH 的外观。
 
 可以直接搜索模型、分组、来源或倍率，多个关键词用空格分隔。搜索时点「全部来源」可跨来源查找。用 ↑ ↓ 移动焦点，← → 在两栏间切换，按 Enter 选择。Esc 先清空搜索，再关闭菜单。当前模型支持调整推理力度时，选项会显示在菜单底部。
@@ -80,24 +84,25 @@
 发布包地址
 
 ```text
-https://github.com/arflerfoxmoon-png/dsh-guga-plugin/releases/download/v0.3.18/dsh-guga-plugin-0.3.18.tgz
+https://github.com/arflerfoxmoon-png/dsh-guga-plugin/releases/download/v0.3.19/dsh-guga-plugin-0.3.19.tgz
 ```
 
 DSH Web 用户可以在终端安装同一发布包。
 
 ```powershell
-dsh plugin --profile web add https://github.com/arflerfoxmoon-png/dsh-guga-plugin/releases/download/v0.3.18/dsh-guga-plugin-0.3.18.tgz
+dsh plugin --profile web add https://github.com/arflerfoxmoon-png/dsh-guga-plugin/releases/download/v0.3.19/dsh-guga-plugin-0.3.19.tgz
 dsh web
 ```
 
 ## 从源码构建
 
+发布前可运行 `pnpm run check:catalog`，从公开模型广场读取一次目录，逐条核对聊天模型的在线容量和离线预设，不需要登录或调用模型。也可以在命令后传入本地目录 JSON 文件进行离线检查。
 
 ```powershell
 pnpm install --frozen-lockfile
 pnpm run build
 npm pack
-dsh plugin --profile web add (Resolve-Path ./dsh-guga-plugin-0.3.18.tgz).Path
+dsh plugin --profile web add (Resolve-Path ./dsh-guga-plugin-0.3.19.tgz).Path
 dsh web
 ```
 

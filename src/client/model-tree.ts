@@ -43,8 +43,14 @@ export function indexRoutes(groups: readonly ModelProviderGroup[], resolveText?:
   return groups.flatMap(provider => {
     const source = sourceOf(provider.id)
     return provider.models.map(model => {
-      const text = model.badge?.text
+      const prefix = DISPLAY_NAME + ' · '
+      const text = model.badge?.text ?? (source === 'guga' && model.description?.startsWith(prefix)
+        ? model.description.slice(prefix.length).split('\n', 1)[0] : undefined)
       const badge = typeof text === 'string' ? text : text && resolveText ? resolveText(text) : ''
+      // DSH forwards the provider's badge, but not its numeric context metadata.
+      // Split our own display label only. Never use it for requests or ranking.
+      const capacity = source === 'guga' ? /(?:^| · )(≈?\d+(?:\.\d+)?[kmbt]?)$/.exec(badge)?.[1] : undefined
+      const rate = capacity ? badge.slice(0, -capacity.length).replace(/ · $/, '') : badge
       const parts = source === 'guga' ? splitRoute(model.id) : undefined
       const name = parts?.model ?? (model.name || model.id)
       const group = parts?.group ?? provider.name
@@ -54,7 +60,7 @@ export function indexRoutes(groups: readonly ModelProviderGroup[], resolveText?:
       const search = normalize([sources[source], provider.name, model.id, title, series, badge].join(' '))
       const id = JSON.stringify([provider.id, model.id])
       const section = JSON.stringify([source, parts?.model ?? model.id])
-      return { id, section, group: groupKey(provider.id, model.id), provider, model, badge, name, label, series, source, search, title }
+      return { id, section, group: groupKey(provider.id, model.id), provider, model, badge, capacity, rate, name, label, series, source, search, title }
     })
   })
 }
@@ -66,7 +72,7 @@ export function routeTitle(row: Choice) {
 }
 
 type Section = {
-  key: string; name: string; source: Source; series: string; rows: Choice[]; uses: number
+  key: string; name: string; source: Source; series: string; rows: Choice[]; uses: number; capacity?: string
 }
 
 function add(map: Map<string, number>, id: string, count: number) {
@@ -103,6 +109,8 @@ export function matchingModels(routes: Choice[], query: string, usage: ModelUsag
   const matches = [...sections.values()].filter(section => section.rows.length)
   for (const section of matches) {
     counts[section.source]++
+    const capacity = section.rows[0].capacity
+    if (capacity && section.rows.every(row => row.capacity === capacity)) section.capacity = capacity
     section.rows.sort((a, b) => routeUses(b) - routeUses(a) || groupUses(b) - groupUses(a))
   }
   // Stable sorting preserves the catalog order for new users and equal scores.

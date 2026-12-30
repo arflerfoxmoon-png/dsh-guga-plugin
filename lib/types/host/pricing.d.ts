@@ -1,4 +1,5 @@
 import { type ModelRoute } from '../protocol.ts';
+import type { ContextWindows } from './context-windows.ts';
 import { type Fetch } from './gateway.ts';
 export interface Currency {
     quotaPerUnit: number;
@@ -42,16 +43,18 @@ export declare const yuan: (quota: number, currency: Currency) => number;
 export declare function parseSite(body: unknown): Site;
 export declare function groupRef(value: unknown): string | undefined;
 export declare const groupHeaders: (ref?: string) => Record<string, string>;
-export declare function parsePricing(body: unknown, currency: Currency): PricingRoute[];
+export declare function parsePricing(body: unknown, currency: Currency, previous?: (id: string) => number | undefined): PricingRoute[];
 export declare class Catalog {
+    windows?: ContextWindows;
     private readonly siteCache;
     private readonly pricingCache;
     constructor(baseURL: string, fetcher: Fetch, lifetime?: number, notify?: () => void);
     site(): Promise<Site>;
     currency(): Promise<Currency>;
     cachedRoutes(key?: string): PricingRoute[];
+    cachedWindow(key: string, id: string): Promise<number | undefined>;
     invalidate(key: string): void;
     refresh(key: string): Promise<PricingRoute[]>;
     routes(key?: string): Promise<PricingRoute[]>;
-    clear(): void;
+    clear(logout?: boolean): void;
 }

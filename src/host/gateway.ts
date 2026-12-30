@@ -81,7 +81,8 @@ export function payload(json: Record<string, unknown>) {
 
 // One slot per catalog instance. Replacing the key detaches any late response;
 // no credential or route data is serialized or shared between sites.
-export function ttl<K, V>(lifetime: number, read: (key: K) => Promise<V>, changed?: (value?: V, previous?: V) => void) {
+export function ttl<K, V>(lifetime: number, read: (key: K) => Promise<V>,
+  changed?: (value: V | undefined, previous: V | undefined, key: K) => void) {
   type Entry = {
     key: K
     good?: { value: V; expires: number }
@@ -101,7 +102,7 @@ export function ttl<K, V>(lifetime: number, read: (key: K) => Promise<V>, change
       if (entry !== current) throw new GatewayError(409, '咕嘎连接已变更，请重试。')
       current.good = { value, expires: Date.now() + lifetime }
       current.failure = undefined
-      changed?.(value, previous?.value)
+      changed?.(value, previous?.value, current.key)
       return value
     }, (error: unknown) => {
       if (entry === current) {
@@ -109,9 +110,9 @@ export function ttl<K, V>(lifetime: number, read: (key: K) => Promise<V>, change
         const retry = error instanceof GatewayError ? error.retryAfterMs ?? 0 : 0
         current.failure = { error, retryAt: Date.now() + Math.max(15_000, retry) }
         // Keep the last successful snapshot only for transient gateway failures.
-        if (previous && !(status === 408 || status === 429 || status >= 500)) {
+        if (!(status === 408 || status === 429 || status >= 500)) {
           current.good = undefined
-          changed?.(undefined, previous.value)
+          changed?.(undefined, previous?.value, current.key)
         }
       }
       throw error
@@ -133,7 +134,7 @@ export function ttl<K, V>(lifetime: number, read: (key: K) => Promise<V>, change
       if (!entry || entry.key !== key) return
       const previous = entry.good
       entry = undefined
-      if (previous) changed?.(undefined, previous.value)
+      changed?.(undefined, previous?.value, key)
     },
     clear() { entry = undefined },
   }

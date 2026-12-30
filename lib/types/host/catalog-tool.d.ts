@@ -37,7 +37,7 @@ export declare function catalogPage(routes: readonly PricingRoute[], search: Sea
             readonly funding: "wallet";
             readonly referenceImages: boolean;
             readonly editing: boolean;
-            readonly maxReferences: 0 | 1 | 10 | 6;
+            readonly maxReferences: 0 | 1 | 6 | 10;
             readonly referenceTool: "guga_image_references" | undefined;
             readonly endpoints: {
                 readonly generate: "/v1/chat/completions" | "/v1/images/generations" | "/v1beta/models/{model}:generateContent";
@@ -59,7 +59,7 @@ export declare function catalogPage(routes: readonly PricingRoute[], search: Sea
             funding: "wallet";
             referenceImages: boolean;
             editing: boolean;
-            maxReferences: 0 | 1 | 10 | 6;
+            maxReferences: 0 | 1 | 6 | 10;
             referenceTool: "guga_image_references" | undefined;
             endpoints: {
                 readonly generate: "/v1/chat/completions" | "/v1/images/generations" | "/v1beta/models/{model}:generateContent";
@@ -80,7 +80,7 @@ export declare function catalogPage(routes: readonly PricingRoute[], search: Sea
             funding: "wallet";
             referenceImages: boolean;
             editing: boolean;
-            maxReferences: 0 | 1 | 10 | 6;
+            maxReferences: 0 | 1 | 6 | 10;
             referenceTool: "guga_image_references" | undefined;
             endpoints: {
                 readonly generate: "/v1/chat/completions" | "/v1/images/generations" | "/v1beta/models/{model}:generateContent";
@@ -102,7 +102,7 @@ export declare function catalogPage(routes: readonly PricingRoute[], search: Sea
             funding: "wallet";
             referenceImages: boolean;
             editing: boolean;
-            maxReferences: 0 | 1 | 10 | 6;
+            maxReferences: 0 | 1 | 6 | 10;
             referenceTool: "guga_image_references" | undefined;
             endpoints: {
                 readonly generate: "/v1/chat/completions" | "/v1/images/generations" | "/v1beta/models/{model}:generateContent";
@@ -123,7 +123,7 @@ export declare function catalogPage(routes: readonly PricingRoute[], search: Sea
             funding: "wallet";
             referenceImages: boolean;
             editing: boolean;
-            maxReferences: 0 | 1 | 10 | 6;
+            maxReferences: 0 | 1 | 6 | 10;
             referenceTool: "guga_image_references" | undefined;
             endpoints: {
                 readonly generate: "/v1/chat/completions" | "/v1/images/generations" | "/v1beta/models/{model}:generateContent";
@@ -148,7 +148,7 @@ export declare function catalogPage(routes: readonly PricingRoute[], search: Sea
             funding: "wallet";
             referenceImages: boolean;
             editing: boolean;
-            maxReferences: 0 | 1 | 10 | 6;
+            maxReferences: 0 | 1 | 6 | 10;
             referenceTool: "guga_image_references" | undefined;
             endpoints: {
                 readonly generate: "/v1/chat/completions" | "/v1/images/generations" | "/v1beta/models/{model}:generateContent";
@@ -167,7 +167,7 @@ export declare function catalogPage(routes: readonly PricingRoute[], search: Sea
             funding: "wallet";
             referenceImages: boolean;
             editing: boolean;
-            maxReferences: 0 | 1 | 10 | 6;
+            maxReferences: 0 | 1 | 6 | 10;
             referenceTool: "guga_image_references" | undefined;
             endpoints: {
                 readonly generate: "/v1/chat/completions" | "/v1/images/generations" | "/v1beta/models/{model}:generateContent";
@@ -192,6 +192,9 @@ export declare function catalogPage(routes: readonly PricingRoute[], search: Sea
             protocol: import("../protocol.ts").Wire;
             inputs: import("../protocol.ts").Input[] | undefined;
             contextWindow: number | undefined;
+            contextLabel: string | undefined;
+            contextSource: "catalog" | "input" | "cached" | "tag" | "known" | "estimate" | "override" | undefined;
+            maxInputTokens: number | undefined;
             maxOutputTokens: number | undefined;
             reasoning: string[] | undefined;
             delegation: string;

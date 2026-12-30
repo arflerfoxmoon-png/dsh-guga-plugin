@@ -6,6 +6,23 @@ function group(id: string, ...ids: string[]) {
   return { id, name: id, models: ids.map(id => ({ id, name: id })) }
 }
 
+it('shows one shared Guga capacity per model, keeping mixed routes and third-party badges intact', () => {
+  const route = (id: string, text: string) => ({ id, name: id, badge: { text, tone: 'neutral' as const } })
+  const routes = indexRoutes([
+    { id: 'guga', name: 'Guga', models: [
+      route('a::one', '0.8x · 1m'), route('b::one', '1m'),
+      route('a::two', 'Auto · ≈200k'), route('b::two', '1.2m'),
+    ] },
+    { id: 'custom', name: 'Custom', models: [route('one', 'custom · 1m')] },
+  ])
+  const { sections } = matchingModels(routes, '')
+  expect(sections.map(s => s.capacity)).toEqual(['1m', undefined, undefined])
+  expect(sections[0].rows.map(row => row.rate)).toEqual(['0.8x', ''])
+  expect(sections[1].rows.map(row => row.badge)).toEqual(['Auto · ≈200k', '1.2m'])
+  expect(sections[2].rows[0].rate).toBe('custom · 1m')
+  expect(matchingModels(routes, '200k').sections[0].capacity).toBe('≈200k')
+})
+
 it('groups families without collapsing distinct model IDs or duplicating the same route', () => {
   const routes = indexRoutes([group('guga', 'A::org/deepseek-v4-pro', 'misc::new-family', 'B::org/deepseek-v4-pro',
     'A::org/deepseek-v4-pro', 'Auto::deepseek-v4-pro')])
@@ -14,6 +31,19 @@ it('groups families without collapsing distinct model IDs or duplicating the sam
   expect(sections[0].rows.map(r => r.label)).toEqual(['A', 'B'])
   expect(sections.map(s => s.series)).toEqual(['DeepSeek', '其他', 'DeepSeek'])
   expect(counts).toEqual({ guga: 3, official: 0, custom: 0 })
+})
+
+it('reads the rate and window from a legacy Guga description only when the host dropped the badge', () => {
+  const description = '咕嘎 API · 0.08x · 1.2m\n分组说明'
+  const model = { id: 'fast::model', name: 'model', description }
+  const routes = indexRoutes([
+    { id: 'guga', name: 'Guga', models: [model, {
+      ...model, id: 'fast::other', badge: { text: '0.2x · 1m', tone: 'neutral' },
+    }] },
+    { id: 'custom', name: 'Custom', models: [model] },
+  ])
+  expect(routes.map(r => r.capacity)).toEqual(['1.2m', '1m', undefined])
+  expect(routes.map(r => r.rate)).toEqual(['0.08x', '0.2x', ''])
 })
 
 it('ranks models by total usage and promotes exact choices before group popularity', () => {

@@ -363,6 +363,14 @@
   gap: 8px;
 }
 .guga-model-heading strong { font-weight: 700; overflow-wrap: anywhere; font-size: 15px; }
+.guga-model-window {
+  display: inline-block;
+  margin-inline-start: 8px;
+  color: var(--guga-secondary);
+  font: 500 12px/1.4 var(--guga-num);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 .guga-model-heading small { white-space: nowrap; }
 .guga-model-menu .guga-model-row { padding-right: 33px; position: relative; min-height: 37px; }
 .guga-model-row small {
