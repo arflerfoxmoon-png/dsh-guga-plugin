@@ -198,6 +198,8 @@ export declare function catalogPage(routes: readonly PricingRoute[], search: Sea
             maxInputTokens: number | undefined;
             maxOutputTokens: number | undefined;
             reasoning: string[] | undefined;
+            defaultReasoning: string | undefined;
+            reasoningSource: "catalog" | "cached" | "known" | "override" | undefined;
             delegation: string;
         } | undefined;
     }[];

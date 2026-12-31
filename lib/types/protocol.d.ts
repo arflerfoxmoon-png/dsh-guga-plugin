@@ -19,6 +19,8 @@ export interface ModelMeta {
     input?: Input[];
     inputSource?: 'catalog' | 'tag' | 'known' | 'cached' | 'override';
     reasoning?: string[];
+    reasoningSource?: 'catalog' | 'cached' | 'known' | 'override';
+    defaultReasoning?: string;
 }
 export interface ModelRoute {
     id: string;

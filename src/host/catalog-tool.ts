@@ -45,6 +45,7 @@ export function catalogPage(routes: readonly PricingRoute[], search: Search) {
         contextLabel: windowLabel(route.meta), contextSource: route.meta.contextSource,
         maxInputTokens: route.meta.maxInputTokens, maxOutputTokens: route.meta.maxOutputTokens ?? route.meta.maxTokens,
         reasoning: route.meta.reasoning,
+        defaultReasoning: route.meta.defaultReasoning, reasoningSource: route.meta.reasoningSource,
         delegation: 'Use list_subagent_models to verify this exact Guga route is allowed before delegating.',
       },
     })),

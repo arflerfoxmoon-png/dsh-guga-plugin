@@ -6,6 +6,7 @@ import { attributionHeaders, LlmAdapter, LlmError, type GenerateOptions, type Ll
 import { DISPLAY_NAME, modelFamily, splitRoute, type ModelMeta, type Wire } from '../protocol.ts'
 import type { Fetch } from './gateway.ts'
 import { modelCaps, windowLabel } from './model-caps.ts'
+import { supportsEffort } from './model-reasoning.ts'
 import { groupHeaders, type PricingRoute } from './pricing.ts'
 import { prepare, serialize } from './wire-request.ts'
 import { parseStream, RoutingGroupError } from './wire-stream.ts'
@@ -63,16 +64,15 @@ export class GugaAdapter extends LlmAdapter {
   private modelInfo(provider: string, id: string, route?: PricingRoute, cached?: ModelMeta): LlmResolvedModelInfo {
     const { model, group } = splitRoute(id)
     const overrides = this.deps.meta(model)
-    const caps = modelCaps(model, route?.tags ?? [], route?.meta, overrides.config, overrides.ui,
-      cached?.contextWindow, cached?.input)
+    const caps = modelCaps(model, route?.tags ?? [], route?.meta, overrides.config, overrides.ui, cached, route?.wire)
     const { contextWindow, input, reasoning, maxTokens } = caps
     const label = windowLabel(caps)
     const text = route && route.badge !== '—' ? route.badge + ' · ' + label : label
     // 0.2.0/0.2.1 only pass the name and description to the web selector.
     const description = this.deps.legacyCatalog && text
       ? [DISPLAY_NAME + ' · ' + text, route?.description].filter(Boolean).join('\n') : route?.description
-    const efforts = reasoning?.map(id => ({ id: brandString<ReasoningEffortId>(id), name: id })) ?? []
-    const defaultEffort = efforts.find(effort => effort.id === 'medium') ?? efforts[0]
+    const efforts = reasoning?.map(id => ({ id: brandString<ReasoningEffortId>(id), name: id === 'none' ? '关闭' : id })) ?? []
+    const defaultEffort = efforts.find(effort => effort.id === caps.defaultReasoning)
     return {
       provider, id, name: group ? `${model} │ ${group}` : model,
       description, inputModalities: input,
@@ -106,9 +106,13 @@ export class GugaAdapter extends LlmAdapter {
       throw new LlmError('该模型或分组已不可用，请重新选择。', 'UNKNOWN_MODEL')
     }
     // The first generation may have refreshed a previously empty local catalog.
-    // Respect a newly declared text-only route before reading or sending images.
+    // Validate the exact live route before loading attachments or sending data.
+    const info = this.modelInfo(options.provider, options.model, route)
+    if (options.reasoningEffort && !info.reasoning?.efforts.some(item => item.id === options.reasoningEffort)) {
+      throw new LlmError('该模型或分组不支持当前推理力度，请在模型选择器中重新选择。', 'UNSUPPORTED_REASONING_EFFORT')
+    }
     if (options.messages.some(message => message.content.some(block => block.type === 'image' && !block.offloaded))
-      && this.modelInfo(options.provider, options.model, route).inputModalities?.includes('image') === false) {
+      && info.inputModalities?.includes('image') === false) {
       throw new LlmError('当前模型或分组仅支持文字输入，请选择支持识图的模型。', 'UNSUPPORTED_CONTENT')
     }
     const wire = route.wire
@@ -126,6 +130,9 @@ export class GugaAdapter extends LlmAdapter {
       const response = await postRelay(this.deps.fetcher, this.deps.endpoint() + wirePath(wire, native.model), headers, json, options.signal)
       if (route.chatFallback && [404, 405, 501].includes(response.status) && !options.signal?.aborted) {
         await response.body?.cancel().catch(() => {})
+        if (options.reasoningEffort && !supportsEffort(native.model, 'chat', options.reasoningEffort)) {
+          throw new LlmError('此线路的 Responses 接口不可用，无法使用 max，请切换分组或选择 xhigh。', 'UNSUPPORTED_REASONING_EFFORT')
+        }
         const chat = await prepare(options, 'chat', this.deps.attachments())
         const fallback = await postRelay(this.deps.fetcher, this.deps.endpoint() + wirePath('chat', chat.model),
           headers, JSON.stringify(serialize('chat', chat)), options.signal)

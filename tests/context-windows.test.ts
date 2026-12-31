@@ -150,6 +150,33 @@ it('treats corrupt, oversized and unavailable local storage as a cache miss', as
   expect(catalog.windows.get(key, id)).toMatchObject({ contextWindow: 123_456 })
 })
 
+it('restores confirmed effort controls per route without extending their lifetime or saving defaults inferred offline', async () => {
+  const first = fixture()
+  const start = Date.now()
+  await first.refresh(snapshot([
+    { ...model(), reasoning_levels: ['low', 'high', 'xhigh'], default_reasoning_effort: 'xhigh' },
+    { ...model(undefined, 'public'), reasoning: false },
+  ]))
+  await first.windows.settled
+  const { adapter, catalog, fetcher, refresh } = fixture()
+  const restored = await adapter.resolveModel('guga', id)
+  expect(restored.reasoning?.defaultEffort).toBe('xhigh')
+  expect(restored.reasoning?.efforts.map(e => e.id)).toEqual(['low', 'high', 'xhigh'])
+  expect((await adapter.resolveModel('guga', 'public::private-model')).reasoning).toBeUndefined()
+  expect(await catalog.cachedCaps(key, 'public::private-model')).toMatchObject({ reasoning: [] })
+  expect(await catalog.cachedCaps('other-key', id)).toBeUndefined()
+  expect(fetcher).not.toHaveBeenCalled()
+  vi.setSystemTime(start + 6 * 86400_000)
+  const [cached] = await refresh(snapshot([model(420_000), { ...model(), model_name: 'gpt-6.3-astra' }]))
+  expect(cached.meta).toMatchObject({ reasoningSource: 'cached', defaultReasoning: 'xhigh' })
+  expect(await catalog.cachedCaps(key, 'fast::gpt-6.3-astra')).toBeUndefined()
+  vi.setSystemTime(start + 8 * 86400_000)
+  expect((await catalog.cachedCaps(key, id))?.reasoning).toBeUndefined()
+  expect((await catalog.cachedCaps(key, id))?.contextWindow).toBe(420_000)
+  const [updated] = await refresh(snapshot([{ ...model(), reasoning_levels: ['low'] }]))
+  expect(updated.meta).toMatchObject({ reasoningSource: 'catalog', defaultReasoning: 'low' })
+})
+
 it('restores explicit vision decisions per group, expires them independently and replaces them on refresh', async () => {
   const first = fixture()
   const start = Date.now()

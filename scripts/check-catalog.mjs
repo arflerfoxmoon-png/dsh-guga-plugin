@@ -13,7 +13,7 @@ async function catalog(path, url) {
 }
 
 // Read the whole public directory once. Only use the original vendor's entry:
-// third-party endpoints of the same name often advertise different modalities.
+// third-party endpoints of the same name can advertise different capabilities.
 const [path, directory] = process.argv.slice(2)
 const [body, vendors] = await Promise.all([
   catalog(path, new URL('/api/pricing', BASE_URL)),
@@ -23,11 +23,18 @@ const providers = new Map(Object.entries({
   deepseek: 'deepseek', claude: 'anthropic', gpt: 'openai', glm: 'zai',
   gemini: 'google', kimi: 'moonshotai', minimax: 'minimax',
 }))
-function providerInputs(name) {
+function providerModel(name) {
   const key = inputModelId(name)
   const provider = providers.get(key.split('-')[0])
   const models = vendors?.[provider]?.models ?? {}
-  return Object.values(models).find(m => m.id?.toLowerCase() === key)?.modalities?.input
+  return Object.values(models).find(m => m.id?.toLowerCase() === key)
+}
+function providerEfforts(name, model) {
+  const options = model?.reasoning_options ?? []
+  const values = options.find(option => option.type === 'effort')?.values
+  if (!Array.isArray(values)) return
+  const toggle = options.some(option => option.type === 'toggle') && inputModelId(name).startsWith('deepseek-')
+  return toggle ? ['none', ...values] : values
 }
 const data = Array.isArray(body) ? body : body.data
 if (!Array.isArray(data) || !data.length) throw Error('Missing or empty model catalog')
@@ -39,6 +46,7 @@ const routes = parsePricing({ group_refs, data }, defaultCurrency)
 if (!routes.length) throw Error('Missing all chat routes')
 const checked = new Set()
 const vision = new Set()
+const adjustable = new Set()
 const failures = new Set()
 for (const route of routes) {
   const id = route.model
@@ -55,23 +63,34 @@ for (const route of routes) {
   const inputs = route.meta.input
   if (vendors) {
     const declared = raw.input ?? (route.meta.inputSource === 'tag' ? inputs : undefined)
-    const vendor = providerInputs(id)
+    const model = providerModel(id)
+    const vendor = model?.modalities?.input
     const expectedInputs = declared ?? vendor
     if (!expectedInputs?.length) failures.add(id + ': missing provider modalities, review this model')
     else if (inputs?.includes('image') !== expectedInputs.includes('image'))
       failures.add(id + ': image support differs from the catalog')
     if (vendor && !declared && offline.input?.includes('image') !== vendor.includes('image'))
       failures.add(id + ': offline image capability differs from the provider')
+    const efforts = providerEfforts(id, model)
+    if (efforts && efforts.join() !== offline.reasoning?.join())
+      failures.add(id + ': offline effort levels differ from provider ' + efforts.join('/'))
+    if (!efforts && (offline.reasoning?.length || (model?.reasoning && raw.reasoning === undefined)))
+      failures.add(id + ': review provider effort controls')
+  }
+  const levels = route.meta.reasoning ?? []
+  if (levels.length) {
+    adjustable.add(id)
+    if (!levels.includes(route.meta.defaultReasoning)) failures.add(id + ': invalid default effort')
   }
   if (inputs?.includes('image')) vision.add(id)
-  if (!checked.has(id)) console.log(id, windowLabel(route.meta), route.wire, inputs?.join('+') ?? 'unknown')
+  if (!checked.has(id)) console.log(id, windowLabel(route.meta), route.wire, inputs?.join('+') ?? 'unknown', levels.join('/') || 'default')
   checked.add(id)
 }
 for (const row of data) {
   if ((row.context_length || row.max_input_tokens) && !checked.has(row.model_name))
     failures.add(row.model_name + ': published capacity missing from chat catalog')
 }
-console.log(checked.size, 'chat models,', vision.size, 'image-capable,', routes.length, 'routes,',
+console.log(checked.size, 'chat models,', vision.size, 'image-capable,', adjustable.size, 'adjustable,', routes.length, 'routes,',
   vendors ? 'vendor directory checked,' : 'site snapshot only,', failures.size, 'discrepancies')
 for (const failure of failures) console.error(failure)
 if (failures.size) process.exitCode = 1

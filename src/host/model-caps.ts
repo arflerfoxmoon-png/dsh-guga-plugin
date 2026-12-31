@@ -1,6 +1,7 @@
 import { modelFamily, type Input, type ModelMeta, type Wire } from '../protocol.ts'
 import { object, strings } from './gateway.ts'
 import { readInputs, resolveInputs } from './model-inputs.ts'
+import { readReasoning, resolveReasoning } from './model-reasoning.ts'
 
 export function positiveInteger(value: unknown) {
   const n = typeof value === 'string' && /^\d+$/.test(value.trim()) ? Number(value) : value
@@ -24,15 +25,13 @@ export function readMeta(value: unknown): ModelMeta {
   const maxOutputTokens = firstLimit(row.max_output_tokens, row.maxOutputTokens, row.output_token_limit, row.outputTokenLimit)
   const maxTokens = firstLimit(row.maxTokens, row.max_tokens)
   const input = readInputs(row)
-  const source = row.reasoning ?? row.reasoning_levels
-  const reasoning = Array.isArray(source) || typeof source === 'string' ? [...new Set(strings(source)).values()] : undefined
   return {
     ...(contextWindow !== undefined && { contextWindow }),
     ...(maxInputTokens !== undefined && { maxInputTokens }),
     ...(maxOutputTokens !== undefined && { maxOutputTokens }),
     ...(maxTokens !== undefined && { maxTokens }),
     ...(input !== undefined && { input }),
-    ...(reasoning !== undefined && { reasoning }),
+    ...readReasoning(row),
   }
 }
 
@@ -93,17 +92,14 @@ function resolveWindow(family: string, tags: string[], reported?: ModelMeta, con
 }
 
 export function modelCaps(name: string, tags: string[], reported?: ModelMeta, configured?: ModelMeta, ui?: ModelMeta,
-  cached?: number, cachedInputs?: Input[]): ModelMeta & WindowInfo {
+  cached?: ModelMeta | number, wire = wireFor(name)): ModelMeta & WindowInfo {
   const family = modelFamily(name)
-  const tag = tags.join(' ').toLowerCase()
-  const gemini = /^gemini-[34]/.test(family)
-  const reasoning = /\breasoning\b/.test(tag) || gemini ||
-    /^(claude-.*[45]|gpt-[56]|o[134]|deepseek-(r1|v4)|glm-5|qwen3)/.test(family)
+  const saved = typeof cached === 'number' ? { contextWindow: cached } : cached
   return {
-    reasoning: reasoning ? ['low', 'medium', 'high', 'max'] : [],
     ...reported, ...configured, ...ui,
-    ...resolveInputs(name, tags, reported, configured, ui, cachedInputs),
-    ...resolveWindow(family, tags, reported, configured, ui, cached),
+    ...resolveReasoning(name, wire, reported, configured, ui, saved),
+    ...resolveInputs(name, tags, reported, configured, ui, saved?.input),
+    ...resolveWindow(family, tags, reported, configured, ui, saved?.contextWindow),
   }
 }
 

@@ -1,12 +1,18 @@
 # 咕嘎 DSH 插件
 
+**0.3.21** 在模型选择器底部按型号和分组显示「推理力度」。更新后重启 DSH，刷新模型目录，选中咕嘎 API 的模型与分组，再打开选择器调整力度。旧会话若提示「重选力度」，选一次当前型号支持的档位即可。
+
+- GPT-6.2 Astra、GPT-6.2 Sol、GPT-6.3 Astra 的 Responses 接口可选 `low / medium / high / xhigh / max`。旧版选择 `max` 时实际发出 `xhigh`。升级后 `max` 会按原值发出，想延续旧行为请改选 `xhigh`。更高档位可能增加耗时和费用。
+- DeepSeek V4.1 Flash 支持关闭思考，开启时可选 `low / high / max`。GLM 5.3、5.4 和 Kimi K3.1 Pro 支持这三档强度。Kimi K3.2 Flash、MiniMax M4 和 Claude 5.5 提供五档。Gemini 按型号区分，按次别名使用原分组和原模型 ID。
+- 以分组目录明确公布的档位为准。目录缺字段时使用近期记录或核对过的型号表。只有「支持推理」标记的未知型号不显示猜测档位。`guga_catalog` 的 `chat.reasoning`、`chat.defaultReasoning` 分别给出可选值和当前默认值。
+
 **0.3.20** 修复 DSH 拒收 DeepSeek V4.1 Flash 图片的问题，同时补齐 Kimi K3.1 Pro、K3.2 Flash、MiniMax M4、GLM 5.3 Flash、GLM 5.4 和按次 Gemini 的图片输入能力。GLM 5.3 标准版和 DeepSeek V4 Pro 仍按纯文本处理。识图和生图是两种能力，图片随当前模型的聊天请求发送，分组和计费路线不变。
 
 站点明确声明的输入类型优先。缺少声明时参考本地保存的分组能力和已核对的型号。遇到未知模型不再一律标成纯文本。可用 `guga_catalog` 按模型查询，`chat.inputs` 包含 `image` 表示支持图片输入，未声明则表示能力未知。更新后重新加载 DSH，刷新模型目录，重新发送之前被拒收的图片。
 
 **0.3.19** 修复了 DeepSeek 等模型被误判为 200k 的问题。咕嘎 API 优先读取站点公布的上下文窗口，只有输入上限时按输入上限保守计算。模型名旁用 `1m`、`1.2m`、`200k` 等短写，实际计算使用精确值。最大输出量单独展示在 `guga_catalog`，不会自动作为每次请求的输出预算。
 
-最近一次确认的容量和输入类型会在本机分别保留最多 7 天，按站点、授权和分组模型区分。缓存仅含摘要、容量、输入类型和确认时间，不保存授权原文、图片或对话。目录缺字段且没有缓存时，插件会参考已知型号和容量标签。仍然未知时用 `≈` 标出估算容量，以便 DSH 仍能自动压缩对话。断开连接会清除该站点的能力缓存。
+最近一次确认的容量、输入类型和推理档位会在本机分别保留最多 7 天，按站点、授权和分组模型区分。缓存仅含摘要、容量、输入类型、推理档位和确认时间，不保存授权原文、图片或对话。目录缺字段且没有缓存时，插件会参考已知型号和容量标签。仍然未知时用 `≈` 标出估算容量，以便 DSH 仍能自动压缩对话。断开连接会清除该站点的能力缓存。
 
 **0.3.18** 适配了 DSH 0.4，并更新了模型选择器。咕嘎 API、官方 API 和自定义 API 都可以在左栏筛选系列，在右栏选择模型下的分组或来源。只有咕嘎 API 使用咕嘎标志、等高线和品牌色，其他来源沿用 DSH 的外观。
 
@@ -88,25 +94,25 @@
 发布包地址
 
 ```text
-https://github.com/arflerfoxmoon-png/dsh-guga-plugin/releases/download/v0.3.20/dsh-guga-plugin-0.3.20.tgz
+https://github.com/arflerfoxmoon-png/dsh-guga-plugin/releases/download/v0.3.21/dsh-guga-plugin-0.3.21.tgz
 ```
 
 DSH Web 用户可以在终端安装同一发布包。
 
 ```powershell
-dsh plugin --profile web add https://github.com/arflerfoxmoon-png/dsh-guga-plugin/releases/download/v0.3.20/dsh-guga-plugin-0.3.20.tgz
+dsh plugin --profile web add https://github.com/arflerfoxmoon-png/dsh-guga-plugin/releases/download/v0.3.21/dsh-guga-plugin-0.3.21.tgz
 dsh web
 ```
 
 ## 从源码构建
 
-发布前可运行 `pnpm run check:catalog`。脚本批量比对公开模型广场和 [Models.dev](https://models.dev/) 中的厂商目录，检查上下文和图片输入，不登录或调用模型。离线检查可依次传入站点目录 JSON 和 Models.dev 的 API JSON。只传前者可单独核对站点快照。插件运行时不访问第三方能力目录。
+发布前可运行 `pnpm run check:catalog`。脚本批量比对公开模型广场和 [Models.dev](https://models.dev/) 中的厂商目录，检查上下文、图片输入和推理档位，不登录或调用模型。离线检查可依次传入站点目录 JSON 和 Models.dev 的 API JSON。只传前者可单独核对站点快照。插件运行时不访问第三方能力目录。
 
 ```powershell
 pnpm install --frozen-lockfile
 pnpm run build
 npm pack
-dsh plugin --profile web add (Resolve-Path ./dsh-guga-plugin-0.3.20.tgz).Path
+dsh plugin --profile web add (Resolve-Path ./dsh-guga-plugin-0.3.21.tgz).Path
 dsh web
 ```
 

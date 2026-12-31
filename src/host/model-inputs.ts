@@ -6,7 +6,7 @@ import { object, strings } from './gateway.ts'
 export function inputModelId(name: string) {
   const id = modelFamily(name).trim().replace(/^\[次\]\s*/, '')
   if (id.startsWith('deepseek-')) {
-    const base = id.replace(/(?:@effort:|-)(?:none|low|medium|high|max)$/, '')
+    const base = id.replace(/(?:@effort:|-)(?:none|minimal|low|medium|high|xhigh|max)$/, '')
     if (/^deepseek-v4\.1-flash(?:-1214)?$/.test(base)) return 'deepseek-flash'
     return base
   }

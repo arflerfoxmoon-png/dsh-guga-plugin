@@ -10,7 +10,8 @@ const reasoning = { defaultEffort: 'high', efforts: [{ id: 'medium', name: 'Medi
 if (blank || cold || query.has('models')) {
   document.documentElement.style.colorScheme = 'light dark'
   let snapshot: ModelDirectoryState = {
-    current: blank ? null : { provider: 'guga', model: 'DeepSeek-0.8x-破甲::deepseek-v4-pro' },
+    current: blank ? null : query.has('stale') ? { provider: 'guga', model: '通用::qwen3.5-plus', reasoningEffort: 'medium' }
+      : { provider: 'guga', model: 'DeepSeek-0.8x-破甲::deepseek-v4-pro' },
     routable: blank ? null : true, pending: null, status: blank ? 'loading' : 'ready', failures: [], error: null,
     groups: [
       { id: 'deepseek-official', name: 'DeepSeek API', models: [
@@ -23,7 +24,8 @@ if (blank || cold || query.has('models')) {
         { id: 'DeepSeek-0.08x-福利::deepseek-v4-pro', name: 'deepseek-v4-pro', badge: { text: '0.08x · 1m', tone: 'neutral' } },
         { id: 'DeepSeek-0.08x-福利::deepseek-v4-flash', name: 'deepseek-v4-flash', badge: { text: '0.08x · 1m', tone: 'neutral' } },
         { id: 'Auto 智能路由::deepseek-v4-flash', name: 'deepseek-v4-flash', badge: { text: 'Auto · 1m', tone: 'neutral' } },
-        { id: 'GPT-0.35x-高缓存满血::gpt-5.6-sol', name: 'gpt-5.6-sol', badge: { text: '0.35x · 1.1m', tone: 'neutral' } },
+        { id: 'GPT-0.35x-高缓存满血::gpt-5.6-sol', name: 'gpt-5.6-sol', badge: { text: '0.35x · 1.1m', tone: 'neutral' },
+          reasoning: { defaultEffort: 'medium', efforts: ['none', 'low', 'medium', 'high', 'xhigh', 'max'].map(id => ({ id, name: id })) } },
         { id: 'GPT-长上下文-高缓存优先-备用分组::openai/gpt-5.6-codex-long-context', name: 'gpt-5.6-codex-long-context', badge: { text: '¥0.0425/次 · 1.2m', tone: 'neutral' } },
         { id: 'Claude-标准::claude-sonnet-4-6', name: 'claude-sonnet-4-6' },
         { id: 'Gemini-原生::gemini-3.1-pro', name: 'gemini-3.1-pro' },

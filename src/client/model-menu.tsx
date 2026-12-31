@@ -91,9 +91,9 @@ function Menu({ locked, available, directory, load, select, resolveText, useDocu
   const name = current ? routeTitle(current) : selection?.provider === PROVIDER
     ? splitRoute(selection.model).model : selection?.model ?? '选择模型'
   const effort = selection?.reasoningEffort ?? current?.model.reasoning?.defaultEffort
-  const caption = current?.model.reasoning
-    ? current.model.reasoning.efforts.find(item => item.id === effort)?.name ?? effort ?? '默认'
-    : current && state.retainedEffort
+  const selectedLevel = current?.model.reasoning?.efforts.find(item => item.id === effort)
+  const caption = current?.provider.id === PROVIDER && effort && !selectedLevel ? '重选力度'
+    : current?.model.reasoning ? selectedLevel?.name ?? effort ?? '默认' : current && state.retainedEffort
 
   function close(restoreFocus = false) {
     setOpen(false)
@@ -159,6 +159,9 @@ function Picker({ id, trigger, routes, current, selection, effort, state, usage,
   const visible = allSources ? sections : family ? scoped.filter(item => item.series === family) : scoped
   const branded = source === 'guga' && !allSources
   const levels = current?.model.reasoning
+  // An older session can retain a level even after all controls disappear.
+  // Let the user clear it without changing their model or billing group.
+  const staleEffort = current?.provider.id === PROVIDER && effort && !levels?.efforts.some(item => item.id === effort)
   const hideOff = current?.provider.id === 'deepseek-account' || current?.provider.id === 'deepseek-official'
 
   useLayoutEffect(() => {
@@ -369,13 +372,14 @@ function Picker({ id, trigger, routes, current, selection, effort, state, usage,
         {notice || (current ? <><span><i/>{current.name}</span><span>{current.label}</span></> : selection && state.routable === false
           ? '当前模型不可用' : '请选择模型')}
       </span>
-      {current && levels && levels.efforts.length > 0 && <label className="guga-model-effort">
+      {current && (staleEffort || !!levels?.efforts.length) && <label className="guga-model-effort">
         推理力度
         <select aria-label="推理力度" value={effort ?? ''} disabled={busy}
           onChange={event => void choose({ provider: current.provider.id, model: current.model.id,
             ...(event.target.value && { reasoningEffort: event.target.value }) })}>
-          {!levels.defaultEffort && <option value="">默认</option>}
-          {levels.efforts.filter(item => !hideOff || item.id !== 'off' || item.id === levels.defaultEffort)
+          {staleEffort && <option value={effort} disabled>重选力度</option>}
+          {!levels?.defaultEffort && <option value="">默认</option>}
+          {levels?.efforts.filter(item => !hideOff || item.id !== 'off' || item.id === levels.defaultEffort)
             .map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
         </select>
       </label>}

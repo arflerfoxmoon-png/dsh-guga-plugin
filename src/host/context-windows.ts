@@ -2,19 +2,20 @@ import { createHmac, randomUUID } from 'node:crypto'
 import { open, rename, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { positiveInteger } from './model-caps.ts'
+import { effortList } from './model-reasoning.ts'
 import type { Input, ModelMeta } from '../protocol.ts'
 import type { PricingRoute } from './pricing.ts'
 
 const lifetime = 7 * 24 * 3600_000
 const maxEntries = 4096
-type Entry = { window?: [number, number]; inputs?: [Input[], number] }
+type Entry = { window?: [number, number]; inputs?: [Input[], number]; efforts?: [string[], string | null, number] }
 
 function fresh(time: number) {
   const age = Date.now() - time
   return Number.isSafeInteger(time) && age >= 0 && age < lifetime
 }
 
-// Only persist confirmed limits and input types. The keyed digest
+// Only persist confirmed limits, input types and effort settings. The keyed digest
 // binds an exact group/model to its site and grant without storing any of them.
 export class ContextWindows {
   private readonly file: string
@@ -35,19 +36,24 @@ export class ContextWindows {
     const entries = this.entries
     const file = await open(this.file, 'r')
     try {
-      if ((await file.stat()).size > 640 * 1024) return
+      if ((await file.stat()).size > 1280 * 1024) return
       const data: unknown = JSON.parse(await file.readFile('utf8'))
       if (!Array.isArray(data) || data.length > maxEntries) return
       for (const row of data) {
-        // 0.3.19 only stored the first three fields.
-        if (!Array.isArray(row) || (row.length !== 3 && row.length !== 5)) continue
-        const [digest, value, time, inputs, inputTime] = row
+        // 0.3.19 stored the first three fields, 0.3.20 up to five.
+        if (!Array.isArray(row) || ![3, 5, 8].includes(row.length)) continue
+        const [digest, value, time, inputs, inputTime, efforts, preferred, effortTime] = row
         if (typeof digest !== 'string' || !/^[a-f0-9]{64}$/.test(digest)) continue
         const entry: Entry = {}
         if (typeof value === 'number' && positiveInteger(value) && fresh(time)) entry.window = [value, time]
         if (Array.isArray(inputs) && inputs.length > 0 && inputs.length <= 2 && fresh(inputTime)
           && inputs.every(x => x === 'text' || x === 'image')) entry.inputs = [inputs, inputTime]
-        if (entry.window || entry.inputs) entries.set(digest, entry)
+        if (Array.isArray(efforts) && efforts.length <= 7 && fresh(effortTime)) {
+          const ids = effortList(efforts)
+          if (ids && ids.length === efforts.length)
+            entry.efforts = [ids, ids.includes(preferred) ? preferred : null, effortTime]
+        }
+        if (entry.window || entry.inputs || entry.efforts) entries.set(digest, entry)
       }
     } finally { await file.close() }
   }
@@ -56,7 +62,11 @@ export class ContextWindows {
     const entry = this.entries.get(this.id(key, route))
     const contextWindow = entry?.window && fresh(entry.window[1]) ? entry.window[0] : undefined
     const input = entry?.inputs && fresh(entry.inputs[1]) ? [...entry.inputs[0]] : undefined
-    if (contextWindow || input) return { contextWindow, input }
+    const efforts = entry?.efforts && fresh(entry.efforts[2]) ? entry.efforts : undefined
+    if (contextWindow || input || efforts) return {
+      contextWindow, input,
+      ...(efforts && { reasoning: [...efforts[0]], defaultReasoning: efforts[1] ?? undefined }),
+    }
   }
 
   get settled() { return this.writing }
@@ -81,14 +91,19 @@ export class ContextWindows {
       } else if (meta.inputSource === 'cached' && previous?.inputs && fresh(previous.inputs[1])) {
         entry.inputs = previous.inputs
       }
-      if (entry.window || entry.inputs) entries.set(digest, entry)
+      if (meta.reasoning && meta.reasoningSource === 'catalog') {
+        entry.efforts = [[...meta.reasoning], meta.defaultReasoning ?? null, Date.now()]
+      } else if (meta.reasoningSource === 'cached' && previous?.efforts && fresh(previous.efforts[2])) {
+        entry.efforts = previous.efforts
+      }
+      if (entry.window || entry.inputs || entry.efforts) entries.set(digest, entry)
     }
     this.entries = entries
     this.writing = this.writing.then(async () => {
       if (entries !== this.entries) return
       const temp = this.file + '.' + randomUUID()
       const data = JSON.stringify(Array.from(entries, ([digest, entry]) =>
-        [digest, ...entry.window ?? [null, null], ...entry.inputs ?? []]))
+        [digest, ...entry.window ?? [null, null], ...entry.inputs ?? (entry.efforts ? [null, null] : []), ...entry.efforts ?? []]))
       try {
         await writeFile(temp, data, { flag: 'wx', mode: 0o600 })
         await rename(temp, this.file)

@@ -118,7 +118,7 @@ export function parsePricing(body: unknown, currency: Currency, previous?: (id: 
           : ratio !== undefined ? ratio.toLocaleString('en-US', { maximumFractionDigits: 4 }) + 'x' : '—'
       const id = routeId(group, model)
       const saved = previous?.(id)
-      const meta = modelCaps(model, tags, reported, undefined, undefined, saved?.contextWindow, saved?.input)
+      const meta = modelCaps(model, tags, reported, undefined, undefined, saved, wire)
       routes.set(id, {
         id, model, group, category: auto ? '智能路由' : categories.get(group) ?? '',
         description: auto ? autoGroups.filter(g => groups.includes(g)).join(' / ') : str(descriptions[group]),

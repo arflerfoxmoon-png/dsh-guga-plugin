@@ -4,6 +4,7 @@ import type { AttachmentStore } from '@deepseek-ai/dsh-attachment'
 import { LlmError, type ContentBlock, type GenerateOptions } from '@deepseek-ai/dsh-llm'
 import { modelFamily, splitRoute, type Wire } from '../protocol.ts'
 import { array, object, str } from './gateway.ts'
+import { inputModelId } from './model-inputs.ts'
 
 type Json = Record<string, unknown>
 type Image = { data: string; mediaType: string }
@@ -87,6 +88,8 @@ export async function prepare(request: GenerateOptions, wire: Wire, attachments?
 }
 
 function chat({ request, turns, system, model, affinity }: Options): Json {
+  const effort = request.reasoningEffort
+  const deepseek = inputModelId(model).startsWith('deepseek-')
   const messages: Json[] = system ? [{ role: 'system', content: system }] : []
   for (const turn of turns) {
     const text = textOf(turn.items)
@@ -126,7 +129,9 @@ function chat({ request, turns, system, model, affinity }: Options): Json {
   return {
     model, stream: true, stream_options: { include_usage: true }, messages,
     max_tokens: request.maxTokens, temperature: request.temperature, stop: request.stop,
-    reasoning_effort: request.reasoningEffort, user: affinity,
+    // DeepSeek's Chat API uses a separate switch. "none" is a Responses value.
+    thinking: deepseek && effort ? { type: effort === 'none' ? 'disabled' : 'enabled' } : undefined,
+    reasoning_effort: deepseek && effort === 'none' ? undefined : effort, user: affinity,
     tools: request.tools?.length ? request.tools.map(tool => ({
       type: 'function', function: { name: tool.name, description: tool.description, parameters: tool.parameters },
     })) : undefined,
@@ -168,7 +173,9 @@ function responses({ request, turns, system, model, affinity }: Options): Json {
     model, stream: true, store: false, input, instructions: system, prompt_cache_key: affinity,
     include: ['reasoning.encrypted_content'], max_output_tokens: request.maxTokens,
     temperature: request.reasoningEffort ? undefined : request.temperature,
-    reasoning: request.reasoningEffort ? { effort: request.reasoningEffort === 'max' ? 'xhigh' : request.reasoningEffort, summary: 'auto' } : undefined,
+    reasoning: request.reasoningEffort ? {
+      effort: request.reasoningEffort, summary: request.reasoningEffort === 'none' ? undefined : 'auto',
+    } : undefined,
     tools: request.tools?.length ? request.tools.map(tool => ({
       type: 'function', name: tool.name, description: tool.description, parameters: tool.parameters, strict: false,
     })) : undefined,
@@ -211,8 +218,9 @@ function anthropic({ request, turns, system, model, affinity }: Options): Json {
     system: prompt.length ? prompt : undefined, tools: tools.length ? tools : undefined,
     metadata: affinity ? { user_id: affinity } : undefined, stop_sequences: request.stop,
     temperature: effort ? undefined : request.temperature,
-    thinking: effort ? { type: 'adaptive', display: 'summarized' } : undefined,
-    output_config: effort ? { effort } : undefined,
+    thinking: !effort ? undefined : effort === 'none' ? { type: 'disabled' }
+      : inputModelId(model).startsWith('deepseek-') ? { type: 'enabled' } : { type: 'adaptive', display: 'summarized' },
+    output_config: effort && effort !== 'none' ? { effort } : undefined,
   }
 }
 
@@ -249,12 +257,10 @@ function gemini({ request, turns, system, model }: Options): Json {
     else contents.push({ role, parts })
   }
   const effort = request.reasoningEffort
-  const levels: Record<string, string> = { minimal: 'MINIMAL', low: 'LOW', medium: 'MEDIUM', high: 'HIGH', max: 'HIGH' }
-  const budgets: Record<string, number> = { minimal: 128, low: 1024, medium: 4096, high: 8192, max: 16384 }
-  const generation = Number(/^gemini-(\d+)/.exec(modelFamily(model))?.[1])
-  const thinking = !effort ? undefined : generation >= 4
-    ? { includeThoughts: true, thinkingLevel: levels[effort] ?? effort.toUpperCase() }
-    : { includeThoughts: true, thinkingBudget: budgets[effort] ?? 4096 }
+  const budgets: Record<string, number> = { none: 0, minimal: 128, low: 1024, medium: 4096, high: 8192, max: 16384 }
+  const thinking = !effort ? undefined : /^gemini-2\./.test(inputModelId(model))
+    ? { includeThoughts: true, thinkingBudget: budgets[effort] ?? 4096 }
+    : { includeThoughts: true, thinkingLevel: effort.toUpperCase() }
   return {
     contents, systemInstruction: system ? { parts: [{ text: system }] } : undefined,
     generationConfig: {
