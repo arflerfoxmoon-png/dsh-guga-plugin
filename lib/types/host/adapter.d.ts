@@ -12,7 +12,7 @@ interface Dependencies {
     routes(key?: string): Promise<PricingRoute[]>;
     refreshRoutes?(key: string): Promise<PricingRoute[]>;
     cachedRoutes(key?: string): PricingRoute[];
-    cachedWindow?(key: string, id: string): Promise<number | undefined>;
+    cachedCaps?(key: string, id: string): Promise<ModelMeta | undefined>;
     legacyCatalog?: boolean;
     endpoint(): string;
     disabled(): readonly string[];

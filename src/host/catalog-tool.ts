@@ -40,7 +40,8 @@ export function catalogPage(routes: readonly PricingRoute[], search: Search) {
       video: route.video ? { tool: 'guga_generate_video', statusTool: 'guga_video_status', referenceTool: 'guga_image_references',
         requiredImages: 1, minSeconds: 4, maxSeconds: 15, resolutions: ['480P', '768P'], endpoint: '/v1/videos' } : undefined,
       chat: route.video || route.imageWire ? undefined : {
-        protocol: route.wire, inputs: route.meta.input, contextWindow: route.meta.contextWindow,
+        protocol: route.wire, inputs: route.meta.input, inputSource: route.meta.inputSource,
+        contextWindow: route.meta.contextWindow,
         contextLabel: windowLabel(route.meta), contextSource: route.meta.contextSource,
         maxInputTokens: route.meta.maxInputTokens, maxOutputTokens: route.meta.maxOutputTokens ?? route.meta.maxTokens,
         reasoning: route.meta.reasoning,

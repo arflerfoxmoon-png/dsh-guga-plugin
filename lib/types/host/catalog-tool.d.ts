@@ -191,6 +191,7 @@ export declare function catalogPage(routes: readonly PricingRoute[], search: Sea
         chat: {
             protocol: import("../protocol.ts").Wire;
             inputs: import("../protocol.ts").Input[] | undefined;
+            inputSource: "catalog" | "cached" | "tag" | "known" | "override" | undefined;
             contextWindow: number | undefined;
             contextLabel: string | undefined;
             contextSource: "catalog" | "input" | "cached" | "tag" | "known" | "estimate" | "override" | undefined;

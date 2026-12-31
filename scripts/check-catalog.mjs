@@ -2,17 +2,33 @@
 import { readFile } from 'node:fs/promises'
 import { BASE_URL } from '../src/protocol.ts'
 import { modelCaps, readMeta, windowLabel } from '../src/host/model-caps.ts'
+import { inputModelId } from '../src/host/model-inputs.ts'
 import { parsePricing, defaultCurrency } from '../src/host/pricing.ts'
 
-async function catalog() {
-  const path = process.argv[2]
+async function catalog(path, url) {
   if (path) return JSON.parse(await readFile(path, 'utf8'))
-  const res = await fetch(new URL('/api/pricing', BASE_URL), { signal: AbortSignal.timeout(15000) })
+  const res = await fetch(url, { signal: AbortSignal.timeout(15000) })
   if (!res.ok) throw Error('Could not read the public catalog (HTTP ' + res.status + ')')
   return res.json()
 }
 
-const body = await catalog()
+// Read the whole public directory once. Only use the original vendor's entry:
+// third-party endpoints of the same name often advertise different modalities.
+const [path, directory] = process.argv.slice(2)
+const [body, vendors] = await Promise.all([
+  catalog(path, new URL('/api/pricing', BASE_URL)),
+  path && !directory ? undefined : catalog(directory, 'https://models.dev/api.json'),
+])
+const providers = new Map(Object.entries({
+  deepseek: 'deepseek', claude: 'anthropic', gpt: 'openai', glm: 'zai',
+  gemini: 'google', kimi: 'moonshotai', minimax: 'minimax',
+}))
+function providerInputs(name) {
+  const key = inputModelId(name)
+  const provider = providers.get(key.split('-')[0])
+  const models = vendors?.[provider]?.models ?? {}
+  return Object.values(models).find(m => m.id?.toLowerCase() === key)?.modalities?.input
+}
 const data = Array.isArray(body) ? body : body.data
 if (!Array.isArray(data) || !data.length) throw Error('Missing or empty model catalog')
 // Public pricing has no user grants. Use synthetic references for the listed groups.
@@ -22,6 +38,7 @@ const routes = parsePricing({ group_refs, data }, defaultCurrency)
   .filter(r => !r.imageWire && !r.video)
 if (!routes.length) throw Error('Missing all chat routes')
 const checked = new Set()
+const vision = new Set()
 const failures = new Set()
 for (const route of routes) {
   const id = route.model
@@ -32,15 +49,29 @@ for (const route of routes) {
   if (!expected) failures.add(id + ': no published context or input limit')
   if (route.meta.contextWindow !== expected || route.meta.maxOutputTokens !== raw.maxOutputTokens)
     failures.add(id + ': incorrect route capacity')
-  if (modelCaps(id, []).contextWindow !== expected)
+  const offline = modelCaps(id, [])
+  if (offline.contextWindow !== expected)
     failures.add(id + ': check the offline fallback')
-  if (!checked.has(id)) console.log(id, windowLabel(route.meta), route.meta.contextSource)
+  const inputs = route.meta.input
+  if (vendors) {
+    const declared = raw.input ?? (route.meta.inputSource === 'tag' ? inputs : undefined)
+    const vendor = providerInputs(id)
+    const expectedInputs = declared ?? vendor
+    if (!expectedInputs?.length) failures.add(id + ': missing provider modalities, review this model')
+    else if (inputs?.includes('image') !== expectedInputs.includes('image'))
+      failures.add(id + ': image support differs from the catalog')
+    if (vendor && !declared && offline.input?.includes('image') !== vendor.includes('image'))
+      failures.add(id + ': offline image capability differs from the provider')
+  }
+  if (inputs?.includes('image')) vision.add(id)
+  if (!checked.has(id)) console.log(id, windowLabel(route.meta), route.wire, inputs?.join('+') ?? 'unknown')
   checked.add(id)
 }
 for (const row of data) {
   if ((row.context_length || row.max_input_tokens) && !checked.has(row.model_name))
     failures.add(row.model_name + ': published capacity missing from chat catalog')
 }
-console.log(checked.size, 'chat models,', routes.length, 'routes,', failures.size, 'discrepancies')
+console.log(checked.size, 'chat models,', vision.size, 'image-capable,', routes.length, 'routes,',
+  vendors ? 'vendor directory checked,' : 'site snapshot only,', failures.size, 'discrepancies')
 for (const failure of failures) console.error(failure)
 if (failures.size) process.exitCode = 1

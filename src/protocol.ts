@@ -19,6 +19,7 @@ export interface ModelMeta {
   maxOutputTokens?: number
   maxTokens?: number
   input?: Input[]
+  inputSource?: 'catalog' | 'tag' | 'known' | 'cached' | 'override'
   reasoning?: string[]
 }
 export interface ModelRoute {

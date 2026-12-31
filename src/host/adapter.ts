@@ -45,7 +45,7 @@ interface Dependencies {
   routes(key?: string): Promise<PricingRoute[]>
   refreshRoutes?(key: string): Promise<PricingRoute[]>
   cachedRoutes(key?: string): PricingRoute[]
-  cachedWindow?(key: string, id: string): Promise<number | undefined>
+  cachedCaps?(key: string, id: string): Promise<ModelMeta | undefined>
   legacyCatalog?: boolean
   endpoint(): string
   disabled(): readonly string[]
@@ -60,10 +60,11 @@ export class GugaAdapter extends LlmAdapter {
 
   override providerInfo(provider: string) { return { id: provider, name: DISPLAY_NAME } }
 
-  private modelInfo(provider: string, id: string, route?: PricingRoute, cached?: number): LlmResolvedModelInfo {
+  private modelInfo(provider: string, id: string, route?: PricingRoute, cached?: ModelMeta): LlmResolvedModelInfo {
     const { model, group } = splitRoute(id)
     const overrides = this.deps.meta(model)
-    const caps = modelCaps(model, route?.tags ?? [], route?.meta, overrides.config, overrides.ui, cached)
+    const caps = modelCaps(model, route?.tags ?? [], route?.meta, overrides.config, overrides.ui,
+      cached?.contextWindow, cached?.input)
     const { contextWindow, input, reasoning, maxTokens } = caps
     const label = windowLabel(caps)
     const text = route && route.badge !== '—' ? route.badge + ' · ' + label : label
@@ -91,7 +92,7 @@ export class GugaAdapter extends LlmAdapter {
   override async resolveModel(provider: string, model: string) {
     const key = await this.deps.key()
     const route = this.deps.cachedRoutes(key).find(route => route.id === model)
-    const cached = !route && key ? await this.deps.cachedWindow?.(key, model) : undefined
+    const cached = !route && key ? await this.deps.cachedCaps?.(key, model) : undefined
     return this.modelInfo(provider, model, route, cached)
   }
 
@@ -103,6 +104,12 @@ export class GugaAdapter extends LlmAdapter {
     const route = routes.find(route => route.id === options.model)
     if (!route || route.video || route.imageWire || (group && !route.groupRef)) {
       throw new LlmError('该模型或分组已不可用，请重新选择。', 'UNKNOWN_MODEL')
+    }
+    // The first generation may have refreshed a previously empty local catalog.
+    // Respect a newly declared text-only route before reading or sending images.
+    if (options.messages.some(message => message.content.some(block => block.type === 'image' && !block.offloaded))
+      && this.modelInfo(options.provider, options.model, route).inputModalities?.includes('image') === false) {
+      throw new LlmError('当前模型或分组仅支持文字输入，请选择支持识图的模型。', 'UNSUPPORTED_CONTENT')
     }
     const wire = route.wire
     const reference = route.groupRef

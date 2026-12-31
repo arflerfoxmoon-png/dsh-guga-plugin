@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util'
-import { AUTO_GROUP, money, routeId, type ModelRoute } from '../protocol.ts'
+import { AUTO_GROUP, money, routeId, type ModelMeta, type ModelRoute } from '../protocol.ts'
 import { modelCaps, readMeta, wireFor } from './model-caps.ts'
 import type { ContextWindows } from './context-windows.ts'
 import { array, GatewayError, numeric, object, payload, requestJSON, str, strings, ttl, type Fetch } from './gateway.ts'
@@ -76,7 +76,7 @@ function routePricing(row: Record<string, unknown>, ratio: number | undefined): 
   }
 }
 
-export function parsePricing(body: unknown, currency: Currency, previous?: (id: string) => number | undefined): PricingRoute[] {
+export function parsePricing(body: unknown, currency: Currency, previous?: (id: string) => ModelMeta | undefined): PricingRoute[] {
   const outer = object(body)
   const data = { ...outer, ...payload(outer) }
   const rows = array(Array.isArray(outer.data) ? outer.data : data.models ?? data.data)
@@ -117,8 +117,8 @@ export function parsePricing(body: unknown, currency: Currency, previous?: (id: 
           ? money(pricing.usdPerRequest * currency.exchangeRate, pricing.usdPerRequest * currency.exchangeRate < 0.1 ? 4 : 2) + '/次'
           : ratio !== undefined ? ratio.toLocaleString('en-US', { maximumFractionDigits: 4 }) + 'x' : '—'
       const id = routeId(group, model)
-      const saved = !reported.contextWindow && !reported.maxInputTokens ? previous?.(id) : undefined
-      const meta = modelCaps(model, tags, reported, undefined, undefined, saved)
+      const saved = previous?.(id)
+      const meta = modelCaps(model, tags, reported, undefined, undefined, saved?.contextWindow, saved?.input)
       routes.set(id, {
         id, model, group, category: auto ? '智能路由' : categories.get(group) ?? '',
         description: auto ? autoGroups.filter(g => groups.includes(g)).join(' / ') : str(descriptions[group]),
@@ -164,7 +164,7 @@ export class Catalog {
   async currency() { return (await this.site().catch(() => undefined))?.currency ?? defaultCurrency }
   // Host UI reads, including DSH's automatic reloads, are strictly local.
   cachedRoutes(key?: string) { return this.pricingCache.peek(key) ?? [] }
-  async cachedWindow(key: string, id: string) {
+  async cachedCaps(key: string, id: string) {
     const windows = this.windows
     await windows?.ready
     return windows?.get(key, id)

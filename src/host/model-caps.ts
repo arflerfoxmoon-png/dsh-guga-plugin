@@ -1,5 +1,6 @@
 import { modelFamily, type Input, type ModelMeta, type Wire } from '../protocol.ts'
 import { object, strings } from './gateway.ts'
+import { readInputs, resolveInputs } from './model-inputs.ts'
 
 export function positiveInteger(value: unknown) {
   const n = typeof value === 'string' && /^\d+$/.test(value.trim()) ? Number(value) : value
@@ -22,9 +23,7 @@ export function readMeta(value: unknown): ModelMeta {
   const maxInputTokens = firstLimit(row.max_input_tokens, row.maxInputTokens, row.input_token_limit, row.inputTokenLimit)
   const maxOutputTokens = firstLimit(row.max_output_tokens, row.maxOutputTokens, row.output_token_limit, row.outputTokenLimit)
   const maxTokens = firstLimit(row.maxTokens, row.max_tokens)
-  const input = Array.isArray(row.input ?? row.input_modalities)
-    ? [...new Set(strings(row.input ?? row.input_modalities).filter((x): x is Input => x === 'text' || x === 'image'))]
-    : undefined
+  const input = readInputs(row)
   const source = row.reasoning ?? row.reasoning_levels
   const reasoning = Array.isArray(source) || typeof source === 'string' ? [...new Set(strings(source)).values()] : undefined
   return {
@@ -94,17 +93,16 @@ function resolveWindow(family: string, tags: string[], reported?: ModelMeta, con
 }
 
 export function modelCaps(name: string, tags: string[], reported?: ModelMeta, configured?: ModelMeta, ui?: ModelMeta,
-  cached?: number): ModelMeta & WindowInfo {
+  cached?: number, cachedInputs?: Input[]): ModelMeta & WindowInfo {
   const family = modelFamily(name)
   const tag = tags.join(' ').toLowerCase()
   const gemini = /^gemini-[34]/.test(family)
-  const vision = /\bvision\b/.test(tag) || gemini || /^(claude-|gpt-[56]|gpt-4o)|-vl(?:-|$)/.test(family)
   const reasoning = /\breasoning\b/.test(tag) || gemini ||
     /^(claude-.*[45]|gpt-[56]|o[134]|deepseek-(r1|v4)|glm-5|qwen3)/.test(family)
   return {
-    input: vision ? ['text', 'image'] : ['text'],
     reasoning: reasoning ? ['low', 'medium', 'high', 'max'] : [],
     ...reported, ...configured, ...ui,
+    ...resolveInputs(name, tags, reported, configured, ui, cachedInputs),
     ...resolveWindow(family, tags, reported, configured, ui, cached),
   }
 }

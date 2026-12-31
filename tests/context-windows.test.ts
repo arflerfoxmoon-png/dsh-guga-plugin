@@ -31,7 +31,7 @@ function fixture() {
   }
   const adapter = new GugaAdapter({
     key: async () => key, routes: k => catalog.routes(k), cachedRoutes: k => catalog.cachedRoutes(k),
-    cachedWindow: (k, route) => catalog.cachedWindow(k, route), endpoint: () => 'https://relay.example',
+    cachedCaps: (k, route) => catalog.cachedCaps(k, route), endpoint: () => 'https://relay.example',
     disabled: () => [], meta: () => ({}), antiDegrade: () => false, attachments: () => undefined, fetcher,
   })
   return { catalog, windows, refresh, adapter, fetcher, load }
@@ -59,9 +59,9 @@ it('restores a capacity before the first fetch without exposing grants, models, 
   const info = await adapter.resolveModel('guga', id)
   expect(info.context?.contextWindow).toBe(1_234_567)
   expect(info.badge?.text).toBe('1.2m')
-  expect(await catalog.cachedWindow(key, 'public::private-model')).toBe(160_000)
-  expect(await catalog.cachedWindow('other-account', id)).toBeUndefined()
-  expect(await catalog.cachedWindow(key, 'different::private-model')).toBeUndefined()
+  expect(await catalog.cachedCaps(key, 'public::private-model')).toMatchObject({ contextWindow: 160_000 })
+  expect(await catalog.cachedCaps('other-account', id)).toBeUndefined()
+  expect(await catalog.cachedCaps(key, 'different::private-model')).toBeUndefined()
   const other = store('another-site')
   await other.ready
   expect(other.get(key, id)).toBeUndefined()
@@ -83,9 +83,9 @@ it('uses the last observed capacity only for the same route and never extends it
   expect((await refresh(snapshot([model()])))[0].meta.contextSource).toBe('estimate')
   expect(windows.get(key, id)).toBeUndefined()
   await refresh(snapshot([model(42_000)]))
-  expect(windows.get(key, id)).toBe(42_000)
+  expect(windows.get(key, id)).toMatchObject({ contextWindow: 42_000 })
   await refresh(snapshot([{ ...model(), max_input_tokens: 37_000 }]))
-  expect(windows.get(key, id)).toBe(37_000)
+  expect(windows.get(key, id)).toMatchObject({ contextWindow: 37_000 })
   await refresh(snapshot([]))
   expect(windows.get(key, id)).toBeUndefined()
 })
@@ -96,7 +96,7 @@ it.each([{ data: { renamed: [] } }, { data: [null], group_refs: {} }, { data: [m
     const old = await refresh(snapshot([model(500_000)]))
     await expect(refresh(bad)).rejects.toMatchObject({ status: 502, kind: 'invalid' })
     expect(catalog.cachedRoutes(key)).toBe(old)
-    expect(windows.get(key, id)).toBe(500_000)
+    expect(windows.get(key, id)).toMatchObject({ contextWindow: 500_000 })
     vi.setSystemTime(Date.now() + 15_000)
     await refresh({ group_refs: {}, data: [model()] })
     expect(catalog.cachedRoutes(key)).toEqual([])
@@ -112,7 +112,7 @@ it.each([401, 403])('purges cold entries on authorization error %i and never per
   load.mockResolvedValueOnce(new Response(null, { status }))
   await expect(catalog.refresh(key)).rejects.toMatchObject({ status })
   await windows.settled
-  expect(await catalog.cachedWindow(key, id)).toBeUndefined()
+  expect(await catalog.cachedCaps(key, id)).toBeUndefined()
   const restarted = store()
   await restarted.ready
   expect(restarted.get(key, id)).toBeUndefined()
@@ -126,18 +126,18 @@ it('ignores detached fetches, including on account switches and logout during re
   await refresh(snapshot([model(750_000)]))
   late.resolve(Response.json(snapshot([model(32_000)])))
   await expect(pending).rejects.toMatchObject({ status: 409 })
-  expect(windows.get(key, id)).toBe(750_000)
+  expect(windows.get(key, id)).toMatchObject({ contextWindow: 750_000 })
   expect(windows.get('other-account', id)).toBeUndefined()
   await windows.settled
   const next = fixture()
   next.catalog.clear(true)
   await next.windows.settled
-  expect(await next.catalog.cachedWindow(key, id)).toBeUndefined()
+  expect(await next.catalog.cachedCaps(key, id)).toBeUndefined()
   expect(JSON.parse(await readFile(join(dir, (await readdir(dir))[0]), 'utf8'))).toEqual([])
 })
 
 it('treats corrupt, oversized and unavailable local storage as a cache miss', async () => {
-  for (const content of ['{', 'null', '[["bad", 123, 0]]', ' '.repeat(600_000)]) {
+  for (const content of ['{', 'null', '[["bad", 123, 0]]', ' '.repeat(700_000)]) {
     await writeFile(join(dir, '.guga-context-example.json'), content)
     const windows = store()
     await windows.ready
@@ -147,5 +147,41 @@ it('treats corrupt, oversized and unavailable local storage as a cache miss', as
   catalog.windows = store(site, join(dir, 'missing'))
   await refresh(snapshot([model(123_456)]))
   await catalog.windows.settled
-  expect(catalog.windows.get(key, id)).toBe(123_456)
+  expect(catalog.windows.get(key, id)).toMatchObject({ contextWindow: 123_456 })
+})
+
+it('restores explicit vision decisions per group, expires them independently and replaces them on refresh', async () => {
+  const first = fixture()
+  const start = Date.now()
+  await first.refresh(snapshot([
+    { ...model(810_000), input_modalities: ['text', 'image'] },
+    { ...model(810_000, 'public'), input_modalities: ['text'] },
+  ]))
+  await first.windows.settled
+  const { adapter, catalog, fetcher, refresh } = fixture()
+  expect((await adapter.resolveModel('guga', id)).inputModalities).toEqual(['text', 'image'])
+  expect((await adapter.resolveModel('guga', 'public::private-model')).inputModalities).toEqual(['text'])
+  expect(await catalog.cachedCaps('other-account', id)).toBeUndefined()
+  expect(fetcher).not.toHaveBeenCalled()
+  vi.setSystemTime(start + 6 * 86400_000)
+  const [saved] = await refresh(snapshot([model(820_000)]))
+  expect(saved.meta).toMatchObject({ contextWindow: 820_000, input: ['text', 'image'], inputSource: 'cached' })
+  vi.setSystemTime(start + 7 * 86400_000)
+  const [expired] = await refresh(snapshot([model()]))
+  expect(expired.meta.input).toBeUndefined()
+  expect(expired.meta.contextWindow).toBe(820_000)
+  const [changed] = await refresh(snapshot([{ ...model(), supports_vision: false }]))
+  expect(changed.meta.input).toEqual(['text'])
+  expect((await adapter.resolveModel('guga', id)).inputModalities).toEqual(['text'])
+})
+
+it('loads 0.3.19 snapshots without treating the missing modality field as a denial', async () => {
+  const first = fixture()
+  await first.refresh(snapshot([model(888_888)]))
+  await first.windows.settled
+  const previous = JSON.parse(await readFile(join(dir, (await readdir(dir))[0]), 'utf8'))
+  expect(previous[0]).toHaveLength(3)
+  const next = fixture()
+  expect(await next.catalog.cachedCaps(key, id)).toMatchObject({ contextWindow: 888_888 })
+  expect((await next.adapter.resolveModel('guga', id)).inputModalities).toBeUndefined()
 })

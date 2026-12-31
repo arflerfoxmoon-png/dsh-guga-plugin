@@ -100,7 +100,7 @@ export function apply(ctx: Context, config: Options): void {
   const adapter = new GugaAdapter({
     key: () => account.key(), routes: key => catalog.routes(key),
     refreshRoutes: key => catalog.refresh(key),
-    cachedWindow: (key, id) => catalog.cachedWindow(key, id),
+    cachedCaps: (key, id) => catalog.cachedCaps(key, id),
     legacyCatalog: !forwardsModels,
     cachedRoutes: key => catalog.cachedRoutes(key), endpoint: () => baseURL,
     disabled: () => [], meta: () => ({}), antiDegrade: () => false,
