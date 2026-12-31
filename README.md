@@ -1,8 +1,12 @@
 # 咕嘎 DSH 插件
 
+**0.3.20** 修复 DSH 拒收 DeepSeek V4.1 Flash 图片的问题，同时补齐 Kimi K3.1 Pro、K3.2 Flash、MiniMax M4、GLM 5.3 Flash、GLM 5.4 和按次 Gemini 的图片输入能力。GLM 5.3 标准版和 DeepSeek V4 Pro 仍按纯文本处理。识图和生图是两种能力，图片随当前模型的聊天请求发送，分组和计费路线不变。
+
+站点明确声明的输入类型优先。缺少声明时参考本地保存的分组能力和已核对的型号。遇到未知模型不再一律标成纯文本。可用 `guga_catalog` 按模型查询，`chat.inputs` 包含 `image` 表示支持图片输入，未声明则表示能力未知。更新后重新加载 DSH，刷新模型目录，重新发送之前被拒收的图片。
+
 **0.3.19** 修复了 DeepSeek 等模型被误判为 200k 的问题。咕嘎 API 优先读取站点公布的上下文窗口，只有输入上限时按输入上限保守计算。模型名旁用 `1m`、`1.2m`、`200k` 等短写，实际计算使用精确值。最大输出量单独展示在 `guga_catalog`，不会自动作为每次请求的输出预算。
 
-更新后重启 DSH，在模型选择器里点「刷新目录」。最近一次确认的容量会在本机保留最多 7 天，按站点、授权和分组模型区分。缓存仅含加密摘要、容量和确认时间，不保存授权原文或对话。目录缺字段且没有缓存时，插件会参考已知型号和容量标签。仍然未知时用 `≈` 标出估算值，以便 DSH 仍能自动压缩对话。断开连接会清除该站点的容量缓存。
+最近一次确认的容量和输入类型会在本机分别保留最多 7 天，按站点、授权和分组模型区分。缓存仅含摘要、容量、输入类型和确认时间，不保存授权原文、图片或对话。目录缺字段且没有缓存时，插件会参考已知型号和容量标签。仍然未知时用 `≈` 标出估算容量，以便 DSH 仍能自动压缩对话。断开连接会清除该站点的能力缓存。
 
 **0.3.18** 适配了 DSH 0.4，并更新了模型选择器。咕嘎 API、官方 API 和自定义 API 都可以在左栏筛选系列，在右栏选择模型下的分组或来源。只有咕嘎 API 使用咕嘎标志、等高线和品牌色，其他来源沿用 DSH 的外观。
 
@@ -84,25 +88,25 @@
 发布包地址
 
 ```text
-https://github.com/arflerfoxmoon-png/dsh-guga-plugin/releases/download/v0.3.19/dsh-guga-plugin-0.3.19.tgz
+https://github.com/arflerfoxmoon-png/dsh-guga-plugin/releases/download/v0.3.20/dsh-guga-plugin-0.3.20.tgz
 ```
 
 DSH Web 用户可以在终端安装同一发布包。
 
 ```powershell
-dsh plugin --profile web add https://github.com/arflerfoxmoon-png/dsh-guga-plugin/releases/download/v0.3.19/dsh-guga-plugin-0.3.19.tgz
+dsh plugin --profile web add https://github.com/arflerfoxmoon-png/dsh-guga-plugin/releases/download/v0.3.20/dsh-guga-plugin-0.3.20.tgz
 dsh web
 ```
 
 ## 从源码构建
 
-发布前可运行 `pnpm run check:catalog`，从公开模型广场读取一次目录，逐条核对聊天模型的在线容量和离线预设，不需要登录或调用模型。也可以在命令后传入本地目录 JSON 文件进行离线检查。
+发布前可运行 `pnpm run check:catalog`。脚本批量比对公开模型广场和 [Models.dev](https://models.dev/) 中的厂商目录，检查上下文和图片输入，不登录或调用模型。离线检查可依次传入站点目录 JSON 和 Models.dev 的 API JSON。只传前者可单独核对站点快照。插件运行时不访问第三方能力目录。
 
 ```powershell
 pnpm install --frozen-lockfile
 pnpm run build
 npm pack
-dsh plugin --profile web add (Resolve-Path ./dsh-guga-plugin-0.3.19.tgz).Path
+dsh plugin --profile web add (Resolve-Path ./dsh-guga-plugin-0.3.20.tgz).Path
 dsh web
 ```
 
